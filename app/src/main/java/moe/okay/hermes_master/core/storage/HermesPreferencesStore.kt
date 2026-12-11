@@ -1,0 +1,176 @@
+package moe.okay.hermes_master.core.storage
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.HermesUserPreferences
+
+/**
+ * Non-sensitive user preferences and gateway node metadata backed by Preferences DataStore.
+ */
+class HermesPreferencesStore(
+    private val dataStore: DataStore<Preferences>,
+    private val json: Json = DefaultJson,
+) {
+    val preferences: Flow<HermesUserPreferences> = dataStore.data
+        .catch { cause ->
+            if (cause is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw cause
+            }
+        }
+        .map { prefs -> decodePreferences(prefs) }
+
+    suspend fun updateThemeMode(themeMode: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = themeMode
+        }
+    }
+
+    suspend fun updateDynamicColor(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DYNAMIC_COLOR] = enabled
+        }
+    }
+
+    suspend fun updateReducedMotionOverride(override: Boolean?) {
+        dataStore.edit { prefs ->
+            if (override == null) {
+                prefs.remove(KEY_REDUCED_MOTION_OVERRIDE)
+            } else {
+                prefs[KEY_REDUCED_MOTION_OVERRIDE] = override
+            }
+        }
+    }
+
+    suspend fun setMockMode(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_USE_MOCK_MODE] = enabled
+        }
+    }
+
+    suspend fun selectNode(nodeId: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_NODE_ID] = nodeId
+        }
+    }
+
+    suspend fun selectProfile(profile: String) {
+        val sanitized = profile.trim().ifEmpty { "default" }
+        dataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_PROFILE] = sanitized
+        }
+    }
+
+    suspend fun upsertNode(node: GatewayNodeConfig, selectIfNew: Boolean = false) {
+        dataStore.edit { prefs ->
+            val current = decodeNodes(prefs[KEY_NODES_JSON]).toMutableList()
+            val index = current.indexOfFirst { it.id == node.id }
+            if (index >= 0) {
+                current[index] = node
+            } else {
+                current.add(node)
+                if (selectIfNew) {
+                    prefs[KEY_ACTIVE_NODE_ID] = node.id
+                }
+            }
+            prefs[KEY_NODES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun deleteNode(nodeId: String) {
+        if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        dataStore.edit { prefs ->
+            val current = decodeNodes(prefs[KEY_NODES_JSON]).filterNot { it.id == nodeId }
+            val safeNodes = current.ifEmpty { HermesUserPreferences.defaultGatewayNodes() }
+            prefs[KEY_NODES_JSON] = json.encodeToString(safeNodes)
+            if (prefs[KEY_ACTIVE_NODE_ID] == nodeId) {
+                prefs[KEY_ACTIVE_NODE_ID] = safeNodes.first().id
+            }
+        }
+    }
+
+    suspend fun markNodeConnected(nodeId: String, connectedAtEpochMs: Long) {
+        dataStore.edit { prefs ->
+            val current = decodeNodes(prefs[KEY_NODES_JSON])
+            val updated = current.map { node ->
+                if (node.id == nodeId) {
+                    node.copy(lastConnectedEpochMs = connectedAtEpochMs)
+                } else {
+                    node
+                }
+            }
+            prefs[KEY_NODES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    private fun decodePreferences(prefs: Preferences): HermesUserPreferences {
+        val nodes = decodeNodes(prefs[KEY_NODES_JSON])
+        val activeNodeId = prefs[KEY_ACTIVE_NODE_ID]
+            ?.takeIf { id -> nodes.any { it.id == id } }
+            ?: nodes.firstOrNull()?.id
+            ?: HermesUserPreferences.DEFAULT_MOCK_NODE_ID
+
+        return HermesUserPreferences(
+            themeMode = prefs[KEY_THEME_MODE] ?: "System",
+            dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
+            reducedMotionOverride = prefs[KEY_REDUCED_MOTION_OVERRIDE],
+            useMockMode = prefs[KEY_USE_MOCK_MODE] ?: true,
+            activeNodeId = activeNodeId,
+            activeProfile = prefs[KEY_ACTIVE_PROFILE] ?: "default",
+            nodes = nodes,
+        )
+    }
+
+    private fun decodeNodes(rawJson: String?): List<GatewayNodeConfig> {
+        if (rawJson.isNullOrBlank()) return HermesUserPreferences.defaultGatewayNodes()
+        return runCatching {
+            json.decodeFromString<List<GatewayNodeConfig>>(rawJson)
+                .ifEmpty { HermesUserPreferences.defaultGatewayNodes() }
+        }.getOrElse {
+            HermesUserPreferences.defaultGatewayNodes()
+        }
+    }
+
+    companion object {
+        private const val PREFERENCES_FILE = "hermes_user_preferences"
+
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        private val KEY_REDUCED_MOTION_OVERRIDE = booleanPreferencesKey("reduced_motion_override")
+        private val KEY_USE_MOCK_MODE = booleanPreferencesKey("use_mock_mode")
+        private val KEY_ACTIVE_NODE_ID = stringPreferencesKey("active_node_id")
+        private val KEY_ACTIVE_PROFILE = stringPreferencesKey("active_profile")
+        private val KEY_NODES_JSON = stringPreferencesKey("gateway_nodes_json")
+
+        val DefaultJson: Json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun create(context: Context, scope: CoroutineScope): HermesPreferencesStore {
+            val dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = scope,
+                produceFile = { context.preferencesDataStoreFile(PREFERENCES_FILE) },
+            )
+            return HermesPreferencesStore(dataStore = dataStore)
+        }
+    }
+}
