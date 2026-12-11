@@ -6,9 +6,10 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -71,7 +72,7 @@ class ChatWorkbenchEndToEndTest {
 
     @After
     fun tearDown() {
-        testScope.cancel()
+        runBlocking { testScope.coroutineContext[Job]?.cancelAndJoin() }
         tempDir.toFile().deleteRecursively()
         Dispatchers.resetMain()
         mainDispatcher.close()
@@ -109,7 +110,7 @@ class ChatWorkbenchEndToEndTest {
                 assertEquals(ToolCallStatus.COMPLETED, finalMsg.toolCalls.first().status)
             }
         } finally {
-            collector.cancel()
+            collector.cancelAndJoin()
         }
     }
 
@@ -154,7 +155,7 @@ class ChatWorkbenchEndToEndTest {
                 assertEquals(MessageStatus.INTERRUPTED, interrupted.messages.last().status)
             }
         } finally {
-            collector.cancel()
+            collector.cancelAndJoin()
         }
     }
 }
