@@ -149,8 +149,8 @@ fun InboxScreen(
     val scaffoldValue = remember(isCompact) {
         if (isCompact) {
             ThreePaneScaffoldValue(
-                primary = PaneAdaptedValue.Expanded,
-                secondary = PaneAdaptedValue.Hidden,
+                primary = PaneAdaptedValue.Hidden,
+                secondary = PaneAdaptedValue.Expanded,
                 tertiary = PaneAdaptedValue.Hidden,
             )
         } else {
@@ -230,7 +230,7 @@ fun InboxScreen(
                 )
             }
 
-            if (uiState.isRefreshing || uiState.allItems.any { it.running }) {
+            if (uiState.isRefreshing) {
                 HermesWavyProgress(
                     linear = true,
                     color = MaterialTheme.colorScheme.primary,

@@ -188,7 +188,12 @@ fun SettingsScreen(
                 },
                 title = {
                     Column {
-                        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.settings_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = stringResource(R.string.settings_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -197,13 +202,6 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                },
-                actions = {
-                    HermesStatusBadge(
-                        status = uiState.connectionState.toBadgeStatus(),
-                        detailText = uiState.connectionState.toBadgeDetail(),
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
                 },
             )
         },
@@ -222,31 +220,39 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item("nodes_header") {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.settings_nodes_section),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { heading() },
+                        HermesStatusBadge(
+                            status = uiState.connectionState.toBadgeStatus(),
+                            detailText = uiState.connectionState.toBadgeDetail(),
                         )
-                        Button(
-                            onClick = onOpenNewNodeEditor,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = HermesIcons.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
                             Text(
-                                text = stringResource(R.string.settings_add_node),
-                                modifier = Modifier.padding(start = 6.dp),
+                                text = stringResource(R.string.settings_nodes_section),
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
                             )
+                            Button(
+                                onClick = onOpenNewNodeEditor,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HermesIcons.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_add_node),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
                         }
                     }
                 }

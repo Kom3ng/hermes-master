@@ -108,7 +108,7 @@ fun TerminalRoute(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(
     uiState: TerminalUiState,
@@ -150,7 +150,12 @@ fun TerminalScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(stringResource(R.string.terminal_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.terminal_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         val telemetry = buildString {
                             uiState.meta?.let { meta ->
                                 append(meta.shell)
@@ -168,46 +173,6 @@ fun TerminalScreen(
                     }
                 },
                 actions = {
-                    val modeRes = when (uiState.mode) {
-                        TerminalTransportMode.HOST_PTY -> R.string.terminal_mode_pty
-                        TerminalTransportMode.RPC_FALLBACK -> R.string.terminal_mode_rpc
-                        TerminalTransportMode.MOCK_PTY -> R.string.terminal_mode_mock
-                    }
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (uiState.mode == TerminalTransportMode.RPC_FALLBACK) {
-                            HermesTheme.extendedColors.warningContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                        contentColor = if (uiState.mode == TerminalTransportMode.RPC_FALLBACK) {
-                            HermesTheme.extendedColors.onWarningContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(modeRes),
-                            style = HermesTheme.codeTypography.telemetry,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                    if (!showInlineProcessPane) {
-                        OutlinedButton(
-                            onClick = { showProcessesSheet = true },
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.terminal_processes_button,
-                                    uiState.processes.count { it.running },
-                                ),
-                            )
-                        }
-                    }
                     IconButton(onClick = onReopen) {
                         Icon(
                             imageVector = HermesIcons.Reconnecting,
@@ -231,12 +196,50 @@ fun TerminalScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (uiState.isMockClient) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                val modeRes = when (uiState.mode) {
+                    TerminalTransportMode.HOST_PTY -> R.string.terminal_mode_pty
+                    TerminalTransportMode.RPC_FALLBACK -> R.string.terminal_mode_rpc
+                    TerminalTransportMode.MOCK_PTY -> R.string.terminal_mode_mock
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (uiState.mode == TerminalTransportMode.RPC_FALLBACK) {
+                            HermesTheme.extendedColors.warningContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (uiState.mode == TerminalTransportMode.RPC_FALLBACK) {
+                            HermesTheme.extendedColors.onWarningContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
                     ) {
+                        Text(
+                            text = stringResource(modeRes),
+                            style = HermesTheme.codeTypography.telemetry,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (!showInlineProcessPane) {
+                        OutlinedButton(
+                            onClick = { showProcessesSheet = true },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.terminal_processes_button,
+                                    uiState.processes.count { it.running },
+                                ),
+                            )
+                        }
+                    }
+                    if (uiState.isMockClient) {
                         FilterChip(
                             selected = uiState.simulatedRpcFallback,
                             onClick = { onToggleSimulatedFallback(!uiState.simulatedRpcFallback) },

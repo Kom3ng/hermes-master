@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -394,6 +395,7 @@ private fun ChatDetailScaffold(
 ) {
     val listState = rememberLazyListState()
     val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
+    val showStatusBadgeInSubHeader = showDrawerMenu || LocalDensity.current.fontScale >= 1.35f
 
     LaunchedEffect(uiState.messages.size, lastContentLen, uiState.sessionPendingApprovals.size) {
         if (uiState.messages.isNotEmpty()) {
@@ -434,13 +436,15 @@ private fun ChatDetailScaffold(
                     }
                 },
                 actions = {
-                    HermesStatusBadge(
-                        status = uiState.connectionState.toBadgeStatus(),
-                        detailText = uiState.connectionState.toBadgeDetail(),
-                        modifier = Modifier
-                            .clickable(onClick = onOpenNodeSwitcher)
-                            .padding(end = 4.dp),
-                    )
+                    if (!showStatusBadgeInSubHeader) {
+                        HermesStatusBadge(
+                            status = uiState.connectionState.toBadgeStatus(),
+                            detailText = uiState.connectionState.toBadgeDetail(),
+                            modifier = Modifier
+                                .clickable(onClick = onOpenNodeSwitcher)
+                                .padding(end = 4.dp),
+                        )
+                    }
                     if (showInspectorToggle) {
                         IconButton(onClick = onToggleInspector) {
                             BadgedBox(
@@ -520,6 +524,23 @@ private fun ChatDetailScaffold(
                     .fillMaxSize()
                     .widthIn(max = 820.dp),
             ) {
+                if (showStatusBadgeInSubHeader) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HermesStatusBadge(
+                            status = uiState.connectionState.toBadgeStatus(),
+                            detailText = uiState.connectionState.toBadgeDetail(),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clickable(onClick = onOpenNodeSwitcher),
+                        )
+                    }
+                }
                 when (val conn = uiState.connectionState) {
                     is ConnectionState.Reconnecting -> {
                         val seconds = ((conn.nextRetryDelayMs + 999L) / 1_000L).toInt().coerceAtLeast(1)

@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -116,20 +117,17 @@ fun DesignSystemGalleryScreen(
                         Text(
                             text = stringResource(R.string.gallery_title),
                             style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = stringResource(R.string.gallery_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                },
-                actions = {
-                    HermesStatusBadge(
-                        status = HermesConnectionStatus.Mock,
-                        detailText = "9119",
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
                 },
             )
         },
@@ -149,6 +147,10 @@ fun DesignSystemGalleryScreen(
             ) {
                 item("theme_controls") {
                     GallerySection(title = stringResource(R.string.gallery_section_theme)) {
+                        HermesStatusBadge(
+                            status = HermesConnectionStatus.Mock,
+                            detailText = "9119",
+                        )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -141,8 +141,8 @@ fun McpScreen(
     val scaffoldValue = remember(isCompact) {
         if (isCompact) {
             ThreePaneScaffoldValue(
-                primary = PaneAdaptedValue.Expanded,
-                secondary = PaneAdaptedValue.Hidden,
+                primary = PaneAdaptedValue.Hidden,
+                secondary = PaneAdaptedValue.Expanded,
                 tertiary = PaneAdaptedValue.Hidden,
             )
         } else {

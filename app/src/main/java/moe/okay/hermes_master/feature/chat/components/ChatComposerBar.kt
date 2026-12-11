@@ -142,24 +142,36 @@ fun ChatComposerBar(
             }
         }
 
-        HermesComposerFloatingToolbar(
-            expanded = true,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            leadingContent = {
-                IconButton(
-                    onClick = onToggleSlashPalette,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = HermesIcons.SlashCommand,
-                        contentDescription = stringResource(R.string.action_slash_commands),
-                    )
-                }
-            },
-            trailingContent = {
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                state = textFieldState,
+                modifier = Modifier.weight(1f),
+                shape = MaterialTheme.shapes.large,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
+                placeholder = { Text(stringResource(R.string.composer_placeholder)) },
+            )
+
+            HermesComposerFloatingToolbar(
+                expanded = true,
+                leadingContent = {
+                    IconButton(
+                        onClick = onToggleSlashPalette,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = HermesIcons.SlashCommand,
+                            contentDescription = stringResource(R.string.action_slash_commands),
+                        )
+                    }
+                },
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (isStreaming && hasInput) {
                         FilledTonalIconButton(
@@ -189,16 +201,7 @@ fun ChatComposerBar(
                         onStop = onStop,
                     )
                 }
-            },
-        ) {
-            OutlinedTextField(
-                state = textFieldState,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp),
-                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
-                placeholder = { Text(stringResource(R.string.composer_placeholder)) },
-            )
+            }
         }
     }
 }

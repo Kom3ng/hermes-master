@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -240,7 +243,9 @@ fun HermesAppShell(
                         },
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxHeight(),
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             HermesTopLevelTab.entries.forEach { tab ->
@@ -252,7 +257,7 @@ fun HermesAppShell(
                                     railExpanded = railExpanded,
                                 )
                             }
-                            Spacer(modifier = Modifier.weight(1f))
+                            Spacer(modifier = Modifier.height(12.dp))
                             WideNavigationRailItem(
                                 selected = HermesBackStackController.currentRoute(backStack) == HermesRoute.Settings,
                                 onClick = { HermesBackStackController.openSettings(backStack) },
