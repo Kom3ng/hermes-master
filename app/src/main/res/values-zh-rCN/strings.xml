@@ -99,6 +99,16 @@
     <string name="nav_back">返回上一页</string>
     <string name="nav_sessions_drawer">打开会话列表抽屉</string>
 
+    <!-- Shared Common Actions -->
+    <string name="common_refresh">刷新</string>
+    <string name="common_dismiss">关闭</string>
+    <string name="common_clear_filters">清除筛选</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+    <string name="common_delete">删除</string>
+    <string name="common_edit">编辑</string>
+    <string name="common_copy_url">复制 URL</string>
+
     <!-- Chat Workbench -->
     <string name="chat_new_session">新建会话</string>
     <string name="chat_sessions_title">会话列表</string>
@@ -138,31 +148,149 @@
     <string name="chat_role_you">你</string>
     <string name="chat_role_hermes">Hermes</string>
 
-    <!-- Workspace Preview & Settings Screens (Milestone 3 Routes) -->
+    <!-- Inbox & Scheduled Routines -->
     <string name="inbox_title">收件箱与定时任务</string>
     <string name="inbox_subtitle">来自 hermes serve 的定时投递结果</string>
+    <string name="inbox_unread_pill">%1$d 条未读</string>
+    <string name="inbox_filter_all">全部</string>
+    <string name="inbox_filter_unread">未读</string>
+    <string name="inbox_filter_running">运行中</string>
     <string name="inbox_continue_in_chat">转入会话继续追问</string>
+    <string name="inbox_followup_label">可选追问提示词</string>
+    <string name="inbox_followup_placeholder">让 Hermes 进一步排查或总结…</string>
     <string name="inbox_readonly_running">运行中只读保护</string>
+    <string name="inbox_readonly_hint">该定时任务仍在宿主机流式执行，完成后方可转入交互式会话追问。</string>
     <string name="inbox_unread">未读</string>
+    <string name="inbox_read">已读</string>
+    <string name="inbox_mark_read">标记已读</string>
+    <string name="inbox_mark_unread">标为未读</string>
     <string name="inbox_cron_section">定时任务列表 (%1$d)</string>
+    <string name="inbox_cron_pause">暂停</string>
+    <string name="inbox_cron_resume">恢复</string>
+    <string name="inbox_cron_paused_badge">已暂停</string>
+    <string name="inbox_cron_running_badge">执行中</string>
+    <string name="inbox_cron_trigger">立即运行</string>
+    <string name="inbox_cron_next_run">下次：%1$s</string>
+    <string name="inbox_empty_title">收件箱为空</string>
+    <string name="inbox_empty_body">由定时任务投递到收件箱的结果摘要会在此展示，可一键转入对话继续追问。</string>
+    <string name="inbox_no_results_title">无匹配结果</string>
+    <string name="inbox_no_results_body">当前筛选条件下没有对应的收件箱投递记录。</string>
+    <string name="inbox_select_prompt">选择一条任务摘要以查看完整 Markdown 报告并转入对话。</string>
+    <string name="inbox_triggered_notice">已触发定时任务执行</string>
 
+    <!-- Skills & Memory -->
     <string name="skills_title">Skills 与记忆</string>
     <string name="skills_subtitle">宿主机 SKILL.md 目录与 SOUL/Memory 文档</string>
+    <string name="skills_tab_catalog">技能目录 (%1$d)</string>
+    <string name="skills_tab_memory">记忆与 SOUL</string>
+    <string name="skills_search_label">搜索技能</string>
+    <string name="skills_search_placeholder">按名称、分类或描述筛选…</string>
+    <string name="skills_category_all">全部</string>
     <string name="skills_locked">已锁定</string>
+    <string name="skills_unlocked">未锁定</string>
     <string name="skills_enabled">已启用</string>
     <string name="skills_disabled">已禁用</string>
+    <string name="skills_toggle_enable">启用技能</string>
+    <string name="skills_toggle_lock">策略锁定</string>
+    <string name="skills_ask_in_chat">在对话中询问此技能</string>
+    <string name="skills_ask_prompt_template">请说明如何在当前工作区安全使用 `%1$s` 技能。</string>
+    <string name="skills_empty_title">暂未加载技能</string>
+    <string name="skills_empty_body">连接到 Hermes 网关或刷新以浏览宿主机 SKILL.md 模块。</string>
+    <string name="skills_no_results_title">没有匹配的技能</string>
+    <string name="skills_no_results_body">尝试清空搜索关键词或切换分类筛选。</string>
+    <string name="skills_select_prompt">选择一个技能以阅读其 SKILL.md 文档并管理启停与锁定策略。</string>
     <string name="skills_memory_section">记忆与人格文档 (%1$s)</string>
+    <string name="skills_memory_unsaved">存在未保存修改</string>
+    <string name="skills_memory_saved">已保存 %1$s</string>
+    <string name="skills_memory_reset">还原</string>
+    <string name="skills_memory_save">保存文档</string>
 
+    <!-- MCP Console -->
     <string name="mcp_title">MCP 控制台</string>
     <string name="mcp_subtitle">已连接服务器与单工具权限策略</string>
-    <string name="mcp_tools_count">已配置 %1$d 个工具</string>
+    <string name="mcp_tools_count">已启用 %1$d / %2$d 个工具</string>
+    <string name="mcp_status_connected">已连接</string>
+    <string name="mcp_status_needs_auth">需要 OAuth</string>
+    <string name="mcp_status_error">探测异常</string>
+    <string name="mcp_status_disabled">已停用</string>
+    <string name="mcp_server_toggle">启用 MCP 服务器</string>
+    <string name="mcp_tool_toggle">切换工具 %1$s</string>
+    <string name="mcp_test_probe">连通性探测</string>
+    <string name="mcp_testing_probe">探测中…</string>
+    <string name="mcp_oauth_banner_title">需要完成授权</string>
+    <string name="mcp_oauth_banner_body">请在浏览器中完成 OAuth 授权以激活该 MCP 服务器的工具集。</string>
+    <string name="mcp_oauth_authorize">打开 OAuth</string>
+    <string name="mcp_tools_search_label">搜索工具</string>
+    <string name="mcp_tools_search_placeholder">筛选当前服务器工具…</string>
+    <string name="mcp_tool_readonly">只读</string>
+    <string name="mcp_empty_title">未配置 MCP 服务器</string>
+    <string name="mcp_empty_body">在 Hermes Desktop 或网关配置中添加 stdio / streamable-HTTP 服务器后，可在此控制单工具开关。</string>
+    <string name="mcp_no_tools_match">没有匹配当前过滤条件的工具。</string>
+    <string name="mcp_select_prompt">选择一个 MCP 服务器以运行连通性探测并配置单工具开关。</string>
 
+    <!-- Host Terminal -->
     <string name="terminal_title">宿主机终端</string>
     <string name="terminal_subtitle">双模 PTY 与 RPC 回退视口</string>
+    <string name="terminal_mode_pty">HOST PTY</string>
+    <string name="terminal_mode_rpc">RPC 回退</string>
+    <string name="terminal_mode_mock">MOCK PTY</string>
+    <string name="terminal_simulate_fallback">模拟 RPC 回退</string>
+    <string name="terminal_processes_button">进程 (%1$d)</string>
     <string name="terminal_processes_title">受控后台进程 (%1$d)</string>
+    <string name="terminal_processes_empty">当前没有受控后台进程。</string>
+    <string name="terminal_process_running">运行中</string>
+    <string name="terminal_process_exited">退出码 %1$d</string>
+    <string name="terminal_process_kill">终止</string>
+    <string name="terminal_command_label">Shell 命令</string>
+    <string name="terminal_command_placeholder">输入命令（如 ls、pwd、hermes status）…</string>
+    <string name="terminal_execute">执行</string>
+    <string name="terminal_key_ctrl_c">Ctrl+C</string>
+    <string name="terminal_key_tab">Tab</string>
+    <string name="terminal_key_esc">Esc</string>
+    <string name="terminal_key_up">方向上</string>
+    <string name="terminal_key_down">方向下</string>
+    <string name="terminal_key_left">方向左</string>
+    <string name="terminal_key_right">方向右</string>
+    <string name="terminal_key_clear">清屏</string>
+    <string name="terminal_reconnect">重新打开终端</string>
 
+    <!-- Settings, Multi-Node Tink Vault & Diagnostics -->
     <string name="settings_title">节点与设置</string>
     <string name="settings_subtitle">多网关节点、Tink 凭据库与 M3E 外观</string>
+    <string name="settings_nodes_section">网关节点与 Tink 加密库</string>
+    <string name="settings_add_node">添加网关节点</string>
+    <string name="settings_node_active">当前使用</string>
+    <string name="settings_node_vault_encrypted">已存入 Tink 加密库</string>
+    <string name="settings_node_vault_empty">未存储凭据</string>
+    <string name="settings_node_diagnose">诊断</string>
+    <string name="settings_node_delete_title">确认删除网关节点？</string>
+    <string name="settings_node_delete_body">将移除“%1$s”并清除本设备 Tink 加密库中对应的密钥。</string>
+    <string name="settings_node_editor_add_title">添加网关节点</string>
+    <string name="settings_node_editor_edit_title">编辑网关节点</string>
+    <string name="settings_node_name_label">节点名称</string>
+    <string name="settings_node_name_placeholder">Tailscale 工作站</string>
+    <string name="settings_node_url_label">网关地址 URL</string>
+    <string name="settings_node_url_placeholder">https://hermes.tailnet.ts.net 或 192.168.1.20:9119</string>
+    <string name="settings_node_profile_label">默认 Agent Profile</string>
+    <string name="settings_node_kind_label">网络类型</string>
+    <string name="settings_node_kind_tailscale">Tailscale</string>
+    <string name="settings_node_kind_https">HTTPS 反代</string>
+    <string name="settings_node_kind_lan">局域网 :9119</string>
+    <string name="settings_node_kind_loopback">本机回环</string>
+    <string name="settings_node_auth_label">鉴权模式</string>
+    <string name="settings_node_auth_none">无鉴权</string>
+    <string name="settings_node_auth_bearer">Bearer Token</string>
+    <string name="settings_node_auth_session">Session Token</string>
+    <string name="settings_node_auth_ticket">WS Ticket</string>
+    <string name="settings_node_cleartext">允许局域网/本地明文连接 (ws:// / http://)</string>
+    <string name="settings_node_bearer_label">Bearer Token（留空则保留已有加密凭据）</string>
+    <string name="settings_node_session_label">Session Token（留空则保留已有加密凭据）</string>
+    <string name="settings_node_clear_secret">清除已有 Tink 加密凭据</string>
+    <string name="settings_node_saved">已保存节点“%1$s”</string>
+    <string name="settings_node_deleted">已删除网关节点</string>
+    <string name="settings_node_invalid_input">请输入有效的节点名称和网关 URL。</string>
+    <string name="settings_profile_section">当前工作区 Profile</string>
+    <string name="settings_profile_apply">应用 Profile</string>
     <string name="settings_appearance_section">主题与无障碍</string>
     <string name="settings_tools_section">连接诊断与设计系统</string>
     <string name="settings_open_diagnostics">运行连接诊断</string>
@@ -170,4 +298,13 @@
 
     <string name="diagnostics_title">连接诊断</string>
     <string name="diagnostics_run">执行探测</string>
+    <string name="diagnostics_running">正在依次检测 HTTP、鉴权与 WebSocket 握手耗时…</string>
+    <string name="diagnostics_step_passed">通过</string>
+    <string name="diagnostics_step_failed">失败</string>
+    <string name="diagnostics_step_running">检测中</string>
+    <string name="diagnostics_step_pending">等待中</string>
+    <string name="diagnostics_step_skipped">已跳过</string>
+    <string name="diagnostics_latency_ms">%1$d ms</string>
+    <string name="diagnostics_code_label">状态码 %1$d</string>
+    <string name="diagnostics_switch_mock">切换至 Demo Mock</string>
 </resources>

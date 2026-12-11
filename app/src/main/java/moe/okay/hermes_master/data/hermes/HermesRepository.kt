@@ -91,4 +91,20 @@ class HermesRepository(
             credentialVault.saveSecret(secret.copy(nodeId = node.id))
         }
     }
+
+    suspend fun deleteNode(nodeId: String) {
+        if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        preferencesStore.deleteNode(nodeId)
+        credentialVault.deleteSecret(nodeId)
+        connectActiveNode()
+    }
+
+    suspend fun clearNodeSecret(nodeId: String) {
+        credentialVault.deleteSecret(nodeId)
+    }
+
+    suspend fun updateActiveProfile(profile: String) {
+        preferencesStore.selectProfile(profile)
+        connectActiveNode()
+    }
 }

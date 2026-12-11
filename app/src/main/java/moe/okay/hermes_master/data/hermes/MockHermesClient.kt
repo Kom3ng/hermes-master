@@ -535,6 +535,32 @@ class MockHermesClient(
     }
 
     override suspend fun sendTerminalInput(text: String): Result<Unit> {
+        when (text) {
+            "\t" -> {
+                _terminalOutput.update { "$it[Tab] app/  docs/  gradle/  settings.gradle.kts\n$ " }
+                return Result.success(Unit)
+            }
+            "\u001b" -> {
+                _terminalOutput.update { "$it[Esc]\n$ " }
+                return Result.success(Unit)
+            }
+            "\u001b[A" -> {
+                _terminalOutput.update { "$it[↑] hermes status\n$ " }
+                return Result.success(Unit)
+            }
+            "\u001b[B" -> {
+                _terminalOutput.update { "$it[↓]\n$ " }
+                return Result.success(Unit)
+            }
+            "\u001b[C" -> {
+                _terminalOutput.update { "$it[→]" }
+                return Result.success(Unit)
+            }
+            "\u001b[D" -> {
+                _terminalOutput.update { "$it[←]" }
+                return Result.success(Unit)
+            }
+        }
         val cmd = text.trimEnd('\r', '\n')
         val output = when {
             cmd == "ls" -> "app/\ndocs/\ngradle/\nbuild.gradle.kts\nsettings.gradle.kts\n"

@@ -15,7 +15,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
@@ -48,7 +47,13 @@ import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
 import moe.okay.hermes_master.core.model.HermesRoute
 import moe.okay.hermes_master.feature.chat.ChatRoute
+import moe.okay.hermes_master.feature.inbox.InboxRoute
+import moe.okay.hermes_master.feature.mcp.McpRoute
 import moe.okay.hermes_master.feature.settings.DesignSystemGalleryScreen
+import moe.okay.hermes_master.feature.settings.NodeDiagnosticsRoute
+import moe.okay.hermes_master.feature.settings.SettingsRoute
+import moe.okay.hermes_master.feature.skills.SkillsRoute
+import moe.okay.hermes_master.feature.terminal.TerminalRoute
 
 @Composable
 fun HermesAppShell(
@@ -99,24 +104,39 @@ fun HermesAppShell(
                     )
                 }
                 entry<HermesRoute.Inbox> {
-                    InboxPreviewScreen(
+                    InboxRoute(
                         container = container,
                         onPromoteToChat = { sessionId ->
                             HermesBackStackController.openChat(backStack, sessionId)
                         },
+                        onOpenDiagnostics = {
+                            HermesBackStackController.openDiagnostics(backStack, prefs.activeNode?.id)
+                        },
                     )
                 }
                 entry<HermesRoute.Skills> {
-                    SkillsPreviewScreen(container = container)
+                    SkillsRoute(
+                        container = container,
+                        onAskAboutSkill = { prompt ->
+                            scope.launch {
+                                val client = container.hermesRepository.activeClient.value
+                                val created = client.createSession(title = "Skill Guidance").getOrNull()
+                                if (created != null) {
+                                    client.sendPrompt(created.sessionId, prompt)
+                                    HermesBackStackController.openChat(backStack, created.sessionId)
+                                }
+                            }
+                        },
+                    )
                 }
                 entry<HermesRoute.Mcp> {
-                    McpPreviewScreen(container = container)
+                    McpRoute(container = container)
                 }
                 entry<HermesRoute.Terminal> {
-                    TerminalPreviewScreen(container = container)
+                    TerminalRoute(container = container)
                 }
                 entry<HermesRoute.Settings> {
-                    SettingsHubScreen(
+                    SettingsRoute(
                         container = container,
                         onNavigateBack = { HermesBackStackController.popBack(backStack) },
                         onOpenDiagnostics = { nodeId ->
@@ -126,10 +146,11 @@ fun HermesAppShell(
                     )
                 }
                 entry<HermesRoute.NodeDiagnostics> { route ->
-                    NodeDiagnosticsPreviewScreen(
+                    NodeDiagnosticsRoute(
                         container = container,
                         nodeId = route.nodeId,
                         onNavigateBack = { HermesBackStackController.popBack(backStack) },
+                        onSwitchToMock = { HermesBackStackController.openChat(backStack) },
                     )
                 }
                 entry<HermesRoute.DesignSystemGallery> {

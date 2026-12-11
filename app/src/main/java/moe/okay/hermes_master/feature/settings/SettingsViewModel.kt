@@ -1,0 +1,216 @@
+package moe.okay.hermes_master.feature.settings
+
+import java.util.UUID
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import moe.okay.hermes_master.core.model.ConnectionDiagnostics
+import moe.okay.hermes_master.core.model.ConnectionState
+import moe.okay.hermes_master.core.model.GatewayAuthMode
+import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.GatewayNodeSecret
+import moe.okay.hermes_master.core.model.HermesUserPreferences
+import moe.okay.hermes_master.core.model.NodeKind
+import moe.okay.hermes_master.core.network.HermesUrlResolver
+import moe.okay.hermes_master.data.hermes.HermesRepository
+
+data class SettingsUiState(
+    val preferences: HermesUserPreferences = HermesUserPreferences(),
+    val configuredSecretNodeIds: Set<String> = emptySet(),
+    val connectionState: ConnectionState = ConnectionState.Idle,
+    val isNodeEditorOpen: Boolean = false,
+    val editingNode: GatewayNodeConfig? = null,
+    val diagnostics: ConnectionDiagnostics? = null,
+    val isRunningDiagnostics: Boolean = false,
+    val errorBanner: String? = null,
+    val noticeBanner: String? = null,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModel(
+    private val repository: HermesRepository,
+) : ViewModel() {
+
+    private data class LocalSettingsState(
+        val isNodeEditorOpen: Boolean = false,
+        val editingNode: GatewayNodeConfig? = null,
+        val diagnostics: ConnectionDiagnostics? = null,
+        val isRunningDiagnostics: Boolean = false,
+        val errorBanner: String? = null,
+        val noticeBanner: String? = null,
+    )
+
+    private val localState = MutableStateFlow(LocalSettingsState())
+    private val connectionFlow = repository.activeClient.flatMapLatest { it.connectionState }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        repository.preferences,
+        repository.configuredSecretNodeIds,
+        connectionFlow,
+        localState,
+    ) { prefs, secretNodeIds, connState, local ->
+        SettingsUiState(
+            preferences = prefs,
+            configuredSecretNodeIds = secretNodeIds,
+            connectionState = connState,
+            isNodeEditorOpen = local.isNodeEditorOpen,
+            editingNode = local.editingNode,
+            diagnostics = local.diagnostics,
+            isRunningDiagnostics = local.isRunningDiagnostics,
+            errorBanner = local.errorBanner,
+            noticeBanner = local.noticeBanner,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = SettingsUiState(),
+    )
+
+    fun selectNode(nodeId: String) {
+        viewModelScope.launch {
+            repository.switchNode(nodeId)
+        }
+    }
+
+    fun setMockMode(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setMockMode(enabled)
+        }
+    }
+
+    fun updateThemeMode(themeModeName: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateThemeMode(themeModeName)
+        }
+    }
+
+    fun updateDynamicColor(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateDynamicColor(enabled)
+        }
+    }
+
+    fun updateReducedMotion(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateReducedMotionOverride(if (enabled) true else null)
+        }
+    }
+
+    fun updateActiveProfile(profile: String, appliedNotice: String) {
+        viewModelScope.launch {
+            repository.updateActiveProfile(profile)
+            localState.update { it.copy(noticeBanner = appliedNotice) }
+        }
+    }
+
+    fun openNewNodeEditor() {
+        localState.update { it.copy(isNodeEditorOpen = true, editingNode = null, errorBanner = null) }
+    }
+
+    fun openEditNodeEditor(node: GatewayNodeConfig) {
+        localState.update { it.copy(isNodeEditorOpen = true, editingNode = node, errorBanner = null) }
+    }
+
+    fun closeNodeEditor() {
+        localState.update { it.copy(isNodeEditorOpen = false, editingNode = null) }
+    }
+
+    fun saveNode(
+        existingId: String?,
+        name: String,
+        rawBaseUrl: String,
+        kind: NodeKind,
+        authMode: GatewayAuthMode,
+        defaultProfile: String,
+        allowCleartext: Boolean,
+        newBearerToken: String,
+        newSessionToken: String,
+        clearExistingSecret: Boolean,
+        savedNotice: String,
+        invalidInputMessage: String,
+    ) {
+        val cleanName = name.trim()
+        val normalizedUrl = runCatching {
+            HermesUrlResolver.normalizeBaseUrl(rawBaseUrl)
+        }.getOrNull()
+
+        if (cleanName.isEmpty() || normalizedUrl == null) {
+            localState.update { it.copy(errorBanner = invalidInputMessage) }
+            return
+        }
+
+        val nodeId = existingId ?: "node-${UUID.randomUUID().toString().take(8)}"
+        val cleanProfile = defaultProfile.trim().ifEmpty { "default" }
+        val node = GatewayNodeConfig(
+            id = nodeId,
+            name = cleanName,
+            baseUrl = normalizedUrl,
+            kind = kind,
+            authMode = authMode,
+            defaultProfile = cleanProfile,
+            allowInsecureCleartext = allowCleartext,
+        )
+
+        val cleanBearer = newBearerToken.trim()
+        val cleanSession = newSessionToken.trim()
+
+        viewModelScope.launch {
+            if (clearExistingSecret) {
+                repository.clearNodeSecret(nodeId)
+            }
+            val secret = if (cleanBearer.isNotEmpty() || cleanSession.isNotEmpty()) {
+                val existing = if (!clearExistingSecret) repository.credentialVault.getSecret(nodeId) else null
+                GatewayNodeSecret(
+                    nodeId = nodeId,
+                    bearerToken = cleanBearer.ifEmpty { existing?.bearerToken.orEmpty() },
+                    sessionToken = cleanSession.ifEmpty { existing?.sessionToken.orEmpty() },
+                    refreshToken = existing?.refreshToken.orEmpty(),
+                    customHeaders = existing?.customHeaders.orEmpty(),
+                )
+            } else {
+                null
+            }
+            repository.saveNodeWithSecret(node = node, secret = secret)
+            localState.update {
+                it.copy(
+                    isNodeEditorOpen = false,
+                    editingNode = null,
+                    errorBanner = null,
+                    noticeBanner = savedNotice,
+                )
+            }
+        }
+    }
+
+    fun deleteNode(nodeId: String, deletedNotice: String) {
+        if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        viewModelScope.launch {
+            repository.deleteNode(nodeId)
+            localState.update { it.copy(noticeBanner = deletedNotice) }
+        }
+    }
+
+    fun runDiagnostics(nodeId: String? = null) {
+        viewModelScope.launch {
+            val prefs = repository.preferences.value
+            val targetNode = prefs.nodes.firstOrNull { it.id == nodeId }
+                ?: prefs.activeNode
+                ?: return@launch
+            localState.update { it.copy(isRunningDiagnostics = true, errorBanner = null) }
+            val result = repository.activeClient.value.runDiagnostics(targetNode)
+            localState.update { it.copy(diagnostics = result, isRunningDiagnostics = false) }
+        }
+    }
+
+    fun dismissBanner() {
+        localState.update { it.copy(errorBanner = null, noticeBanner = null) }
+    }
+}

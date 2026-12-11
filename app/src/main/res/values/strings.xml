@@ -99,6 +99,16 @@
     <string name="nav_back">Navigate back</string>
     <string name="nav_sessions_drawer">Open sessions drawer</string>
 
+    <!-- Shared Common Actions -->
+    <string name="common_refresh">Refresh</string>
+    <string name="common_dismiss">Dismiss</string>
+    <string name="common_clear_filters">Clear filters</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_save">Save</string>
+    <string name="common_delete">Delete</string>
+    <string name="common_edit">Edit</string>
+    <string name="common_copy_url">Copy URL</string>
+
     <!-- Chat Workbench -->
     <string name="chat_new_session">New session</string>
     <string name="chat_sessions_title">Sessions</string>
@@ -138,31 +148,149 @@
     <string name="chat_role_you">You</string>
     <string name="chat_role_hermes">Hermes</string>
 
-    <!-- Workspace Preview & Settings Screens (Milestone 3 Routes) -->
+    <!-- Inbox & Scheduled Routines -->
     <string name="inbox_title">Inbox &amp; Routines</string>
     <string name="inbox_subtitle">Scheduled cron deliveries from hermes serve</string>
+    <string name="inbox_unread_pill">%1$d unread</string>
+    <string name="inbox_filter_all">All</string>
+    <string name="inbox_filter_unread">Unread</string>
+    <string name="inbox_filter_running">Running</string>
     <string name="inbox_continue_in_chat">Continue in Chat</string>
+    <string name="inbox_followup_label">Optional follow-up prompt</string>
+    <string name="inbox_followup_placeholder">Ask Hermes to investigate or summarize further…</string>
     <string name="inbox_readonly_running">Read-only while running</string>
+    <string name="inbox_readonly_hint">This routine is still streaming output on the host. Promotion unlocks as soon as the run completes.</string>
     <string name="inbox_unread">Unread</string>
+    <string name="inbox_read">Read</string>
+    <string name="inbox_mark_read">Mark read</string>
+    <string name="inbox_mark_unread">Mark unread</string>
     <string name="inbox_cron_section">Scheduled Routines (%1$d)</string>
+    <string name="inbox_cron_pause">Pause</string>
+    <string name="inbox_cron_resume">Resume</string>
+    <string name="inbox_cron_paused_badge">Paused</string>
+    <string name="inbox_cron_running_badge">Running</string>
+    <string name="inbox_cron_trigger">Run now</string>
+    <string name="inbox_cron_next_run">Next: %1$s</string>
+    <string name="inbox_empty_title">Inbox is clear</string>
+    <string name="inbox_empty_body">Completed scheduled routines delivered to inbox will appear here for triage and promotion to Chat.</string>
+    <string name="inbox_no_results_title">No matching digests</string>
+    <string name="inbox_no_results_body">No inbox items match the active filter.</string>
+    <string name="inbox_select_prompt">Select a cron digest to inspect its full output and continue the conversation in Chat.</string>
+    <string name="inbox_triggered_notice">Triggered scheduled routine</string>
 
+    <!-- Skills & Memory -->
     <string name="skills_title">Skills &amp; Memory</string>
     <string name="skills_subtitle">Host SKILL.md catalog &amp; SOUL/Memory docs</string>
+    <string name="skills_tab_catalog">Skills (%1$d)</string>
+    <string name="skills_tab_memory">Memory &amp; SOUL</string>
+    <string name="skills_search_label">Search skills</string>
+    <string name="skills_search_placeholder">Filter by name, category, or keyword…</string>
+    <string name="skills_category_all">All</string>
     <string name="skills_locked">Locked</string>
+    <string name="skills_unlocked">Unlocked</string>
     <string name="skills_enabled">Enabled</string>
     <string name="skills_disabled">Disabled</string>
+    <string name="skills_toggle_enable">Enable skill</string>
+    <string name="skills_toggle_lock">Lock policy</string>
+    <string name="skills_ask_in_chat">Ask about skill in Chat</string>
+    <string name="skills_ask_prompt_template">Explain how to safely use the `%1$s` skill in this workspace.</string>
+    <string name="skills_empty_title">No skills loaded</string>
+    <string name="skills_empty_body">Connect to a Hermes gateway or refresh to inspect host SKILL.md modules.</string>
+    <string name="skills_no_results_title">No matching skills</string>
+    <string name="skills_no_results_body">Try clearing the search query or switching category filters.</string>
+    <string name="skills_select_prompt">Select a skill to inspect its SKILL.md manual and toggle policy controls.</string>
     <string name="skills_memory_section">Memory &amp; Persona (%1$s)</string>
+    <string name="skills_memory_unsaved">Unsaved changes</string>
+    <string name="skills_memory_saved">Saved %1$s</string>
+    <string name="skills_memory_reset">Revert</string>
+    <string name="skills_memory_save">Save document</string>
 
+    <!-- MCP Console -->
     <string name="mcp_title">MCP Console</string>
     <string name="mcp_subtitle">Connected servers &amp; per-tool policies</string>
-    <string name="mcp_tools_count">%1$d tools configured</string>
+    <string name="mcp_tools_count">%1$d / %2$d tools active</string>
+    <string name="mcp_status_connected">Connected</string>
+    <string name="mcp_status_needs_auth">OAuth Required</string>
+    <string name="mcp_status_error">Probe Failed</string>
+    <string name="mcp_status_disabled">Disabled</string>
+    <string name="mcp_server_toggle">Enable MCP server</string>
+    <string name="mcp_tool_toggle">Toggle tool %1$s</string>
+    <string name="mcp_test_probe">Test probe</string>
+    <string name="mcp_testing_probe">Probing…</string>
+    <string name="mcp_oauth_banner_title">Authorization required</string>
+    <string name="mcp_oauth_banner_body">Complete OAuth consent in browser to unlock all tools for this server.</string>
+    <string name="mcp_oauth_authorize">Open OAuth</string>
+    <string name="mcp_tools_search_label">Search tools</string>
+    <string name="mcp_tools_search_placeholder">Filter server tools…</string>
+    <string name="mcp_tool_readonly">Read-only</string>
+    <string name="mcp_empty_title">No MCP servers configured</string>
+    <string name="mcp_empty_body">Configure MCP stdio or streamable-HTTP servers in Hermes Desktop or gateway config to manage per-tool policies here.</string>
+    <string name="mcp_no_tools_match">No tools match the current filter.</string>
+    <string name="mcp_select_prompt">Select an MCP server to run health probes and configure individual tool permissions.</string>
 
+    <!-- Host Terminal -->
     <string name="terminal_title">Host Terminal</string>
     <string name="terminal_subtitle">Dual-mode PTY &amp; RPC fallback viewport</string>
+    <string name="terminal_mode_pty">HOST PTY</string>
+    <string name="terminal_mode_rpc">RPC FALLBACK</string>
+    <string name="terminal_mode_mock">MOCK PTY</string>
+    <string name="terminal_simulate_fallback">Simulate RPC fallback</string>
+    <string name="terminal_processes_button">Processes (%1$d)</string>
     <string name="terminal_processes_title">Tracked Processes (%1$d)</string>
+    <string name="terminal_processes_empty">No tracked background processes.</string>
+    <string name="terminal_process_running">Running</string>
+    <string name="terminal_process_exited">Exit %1$d</string>
+    <string name="terminal_process_kill">Kill</string>
+    <string name="terminal_command_label">Shell command</string>
+    <string name="terminal_command_placeholder">Enter command (e.g. ls, pwd, hermes status)…</string>
+    <string name="terminal_execute">Run</string>
+    <string name="terminal_key_ctrl_c">Ctrl+C</string>
+    <string name="terminal_key_tab">Tab</string>
+    <string name="terminal_key_esc">Esc</string>
+    <string name="terminal_key_up">Arrow Up</string>
+    <string name="terminal_key_down">Arrow Down</string>
+    <string name="terminal_key_left">Arrow Left</string>
+    <string name="terminal_key_right">Arrow Right</string>
+    <string name="terminal_key_clear">Clear</string>
+    <string name="terminal_reconnect">Reopen shell</string>
 
+    <!-- Settings, Multi-Node Tink Vault & Diagnostics -->
     <string name="settings_title">Machines &amp; Settings</string>
     <string name="settings_subtitle">Gateway nodes, Tink vault &amp; M3E appearance</string>
+    <string name="settings_nodes_section">Gateway Nodes &amp; Tink Vault</string>
+    <string name="settings_add_node">Add gateway node</string>
+    <string name="settings_node_active">Active</string>
+    <string name="settings_node_vault_encrypted">Encrypted in Tink Vault</string>
+    <string name="settings_node_vault_empty">No secret stored</string>
+    <string name="settings_node_diagnose">Diagnose</string>
+    <string name="settings_node_delete_title">Delete gateway node?</string>
+    <string name="settings_node_delete_body">This removes \"%1$s\" and erases its Tink-encrypted credentials from this device.</string>
+    <string name="settings_node_editor_add_title">Add Gateway Node</string>
+    <string name="settings_node_editor_edit_title">Edit Gateway Node</string>
+    <string name="settings_node_name_label">Display name</string>
+    <string name="settings_node_name_placeholder">Tailscale Workstation</string>
+    <string name="settings_node_url_label">Gateway URL</string>
+    <string name="settings_node_url_placeholder">https://hermes.tailnet.ts.net or 192.168.1.20:9119</string>
+    <string name="settings_node_profile_label">Default agent profile</string>
+    <string name="settings_node_kind_label">Topology</string>
+    <string name="settings_node_kind_tailscale">Tailscale</string>
+    <string name="settings_node_kind_https">HTTPS Proxy</string>
+    <string name="settings_node_kind_lan">LAN :9119</string>
+    <string name="settings_node_kind_loopback">Loopback</string>
+    <string name="settings_node_auth_label">Authentication mode</string>
+    <string name="settings_node_auth_none">None</string>
+    <string name="settings_node_auth_bearer">Bearer Token</string>
+    <string name="settings_node_auth_session">Session Token</string>
+    <string name="settings_node_auth_ticket">WS Ticket</string>
+    <string name="settings_node_cleartext">Allow local/LAN cleartext (ws:// / http://)</string>
+    <string name="settings_node_bearer_label">Bearer token (leave blank to keep stored)</string>
+    <string name="settings_node_session_label">Session token (leave blank to keep stored)</string>
+    <string name="settings_node_clear_secret">Clear existing Tink-encrypted secret</string>
+    <string name="settings_node_saved">Saved node \"%1$s\"</string>
+    <string name="settings_node_deleted">Deleted gateway node</string>
+    <string name="settings_node_invalid_input">Enter a valid display name and gateway URL.</string>
+    <string name="settings_profile_section">Active Workspace Profile</string>
+    <string name="settings_profile_apply">Apply profile</string>
     <string name="settings_appearance_section">Theme &amp; Accessibility</string>
     <string name="settings_tools_section">Diagnostics &amp; Design System</string>
     <string name="settings_open_diagnostics">Run connection diagnostics</string>
@@ -170,4 +298,13 @@
 
     <string name="diagnostics_title">Connection Diagnostics</string>
     <string name="diagnostics_run">Run probe</string>
+    <string name="diagnostics_running">Running HTTP, Auth, and WebSocket handshake checks…</string>
+    <string name="diagnostics_step_passed">Passed</string>
+    <string name="diagnostics_step_failed">Failed</string>
+    <string name="diagnostics_step_running">Running</string>
+    <string name="diagnostics_step_pending">Pending</string>
+    <string name="diagnostics_step_skipped">Skipped</string>
+    <string name="diagnostics_latency_ms">%1$d ms</string>
+    <string name="diagnostics_code_label">Code %1$d</string>
+    <string name="diagnostics_switch_mock">Switch to Demo Mock</string>
 </resources>
