@@ -80,6 +80,7 @@ fun DesignSystemGalleryScreen(
     reducedMotion: Boolean,
     onReducedMotionChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateBack: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -100,6 +101,16 @@ fun DesignSystemGalleryScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (onNavigateBack != null) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = HermesIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.nav_back),
+                            )
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Text(
