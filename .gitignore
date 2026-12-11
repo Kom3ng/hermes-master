@@ -1,0 +1,22 @@
+# Reference and local skill directories
+_refs/
+.agents/skills/
+
+# Local environment & signing secrets
+local.properties
+*.jks
+*.keystore
+
+# Gradle & Kotlin build outputs
+.gradle/
+build/
+app/build/
+.kotlin/
+.cxx/
+
+# IDE, OS & diagnostics
+.idea/
+*.iml
+.DS_Store
+*.hprof
+captures/
