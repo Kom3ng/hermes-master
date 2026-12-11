@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hermes Master</string>
+
+    <!-- Gallery & Theme Controls -->
+    <string name="gallery_title">M3 Expressive Gallery</string>
+    <string name="gallery_subtitle">Hermes Android Design System</string>
+    <string name="gallery_section_theme">Theme &amp; Accessibility Controls</string>
+    <string name="gallery_section_colors">Color Scheme &amp; Semantic Roles</string>
+    <string name="gallery_section_typography">Expressive &amp; Monospace Typography</string>
+    <string name="gallery_section_shapes">Polygon Shapes &amp; Send/Stop Morph</string>
+    <string name="gallery_section_indicators">Morph Loading &amp; Wavy Progress</string>
+    <string name="gallery_section_status">Connection Status &amp; Reconnect Banner</string>
+    <string name="gallery_section_toolbar">Floating Composer Toolbar</string>
+    <string name="gallery_section_approval">Dangerous Approval Card</string>
+    <string name="gallery_section_states">Empty &amp; Error Recovery States</string>
+
+    <string name="theme_mode_system">System</string>
+    <string name="theme_mode_light">Light</string>
+    <string name="theme_mode_dark">Dark</string>
+    <string name="theme_dynamic_color">Dynamic Color (Android 12+)</string>
+    <string name="theme_reduced_motion">Reduced Motion</string>
+    <string name="theme_reduced_motion_hint">Replaces spatial springs &amp; loops with calm transitions</string>
+
+    <string name="color_role_primary">Primary</string>
+    <string name="color_role_thinking">Thinking</string>
+    <string name="color_role_success">Success</string>
+    <string name="color_role_warning">Warning</string>
+    <string name="color_role_danger">Danger Approval</string>
+    <string name="color_role_code">Code Surface</string>
+
+    <string name="typography_hero_sample">Remote Agent Workbench</string>
+    <string name="typography_body_sample">Streaming Markdown replies remain calm and readable across phone, foldable, and tablet widths.</string>
+    <string name="typography_code_sample">hermes serve --host 127.0.0.1 --port 9119</string>
+    <string name="typography_telemetry_sample">RTT 24 ms · 1,420 tok · seq #098</string>
+
+    <string name="shape_toggle_streaming">Streaming active (tap to toggle)</string>
+    <string name="shape_toggle_idle">Idle ready (tap to toggle)</string>
+    <string name="progress_determinate_label">Determinate progress: %1$d%%</string>
+
+    <string name="composer_placeholder">Ask Hermes or type / for commands…</string>
+    <string name="composer_label">Prompt input</string>
+    <string name="action_send">Send prompt</string>
+    <string name="action_stop">Stop streaming</string>
+    <string name="action_slash_commands">Slash commands</string>
+    <string name="action_attach">Attach context</string>
+    <string name="action_voice_or_mic">Quick inspect</string>
+
+    <!-- Status Badges -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting</string>
+    <string name="status_reconnecting">Reconnecting</string>
+    <string name="status_offline">Offline</string>
+    <string name="status_auth_error">Auth Required</string>
+    <string name="status_mock">Mock Mode</string>
+    <string name="status_badge_a11y">%1$s, %2$s</string>
+
+    <!-- Reconnecting Banner -->
+    <string name="reconnect_banner_title">Gateway connection interrupted</string>
+    <string name="reconnect_banner_detail">Attempt %1$d · Retrying in %2$d s</string>
+    <string name="reconnect_retry_now">Retry now</string>
+
+    <!-- Danger Approval Card -->
+    <string name="approval_risk_badge">HIGH RISK · HOST SHELL</string>
+    <string name="approval_title">Approve privileged shell execution?</string>
+    <string name="approval_rationale">Hermes requests permission to execute a system-modifying command on the target host.</string>
+    <string name="approval_command_label">Command preview</string>
+    <string name="approval_deny">Deny</string>
+    <string name="approval_once">Approve once</string>
+    <string name="approval_session">This session</string>
+    <string name="approval_always">Always allow</string>
+    <string name="approval_always_confirm">Tap again to confirm Always Allow</string>
+    <string name="approval_always_warning">Always Allow grants future matching commands automatically for this node.</string>
+
+    <!-- Empty & Error State Views -->
+    <string name="empty_default_title">No gateway nodes configured</string>
+    <string name="empty_default_body">Connect to a remote hermes serve instance over Tailscale, HTTPS, or LAN port 9119, or explore locally in Mock mode.</string>
+    <string name="empty_primary_action">Connect node</string>
+    <string name="empty_secondary_action">Enter Mock mode</string>
+
+    <string name="error_default_surface">WS 4401 · AUTHENTICATION</string>
+    <string name="error_default_title">Gateway rejected credentials</string>
+    <string name="error_default_body">Token validation failed during WebSocket handshake. Verify your Bearer token or issue a fresh ticket.</string>
+    <string name="error_retry_action">Retry handshake</string>
+    <string name="error_diagnose_action">Open diagnostics</string>
+
+    <string name="feedback_action_triggered">%1$s selected</string>
+    <string name="loading_morph_a11y">Hermes processing indicator</string>
+</resources>

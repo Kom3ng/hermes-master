@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hermes Master</string>
+
+    <!-- Gallery & Theme Controls -->
+    <string name="gallery_title">M3 Expressive 组件画廊</string>
+    <string name="gallery_subtitle">Hermes Android 设计系统</string>
+    <string name="gallery_section_theme">主题与无障碍控制</string>
+    <string name="gallery_section_colors">色彩方案与语义角色</string>
+    <string name="gallery_section_typography">Expressive 排版与等宽字体</string>
+    <string name="gallery_section_shapes">多边形形状与发送/停止变形</string>
+    <string name="gallery_section_indicators">变形加载指示器与波浪进度</string>
+    <string name="gallery_section_status">连接状态与断线重连横幅</string>
+    <string name="gallery_section_toolbar">悬浮输入工具栏</string>
+    <string name="gallery_section_approval">高风险命令审批卡片</string>
+    <string name="gallery_section_states">空状态与错误恢复视图</string>
+
+    <string name="theme_mode_system">跟随系统</string>
+    <string name="theme_mode_light">浅色</string>
+    <string name="theme_mode_dark">深色</string>
+    <string name="theme_dynamic_color">动态取色 (Android 12+)</string>
+    <string name="theme_reduced_motion">减弱动态效果</string>
+    <string name="theme_reduced_motion_hint">将空间弹簧与循环动画替换为平稳切换</string>
+
+    <string name="color_role_primary">主色 Primary</string>
+    <string name="color_role_thinking">推理 Thinking</string>
+    <string name="color_role_success">成功 Success</string>
+    <string name="color_role_warning">警告 Warning</string>
+    <string name="color_role_danger">危险审批 Danger</string>
+    <string name="color_role_code">代码表面 Code</string>
+
+    <string name="typography_hero_sample">远程 Agent 工作台</string>
+    <string name="typography_body_sample">流式 Markdown 回复在手机、折叠屏与平板宽度下均保持清晰易读的节奏。</string>
+    <string name="typography_code_sample">hermes serve --host 127.0.0.1 --port 9119</string>
+    <string name="typography_telemetry_sample">RTT 24 ms · 1,420 tok · seq #098</string>
+
+    <string name="shape_toggle_streaming">流式输出中（点击切换）</string>
+    <string name="shape_toggle_idle">就绪状态（点击切换）</string>
+    <string name="progress_determinate_label">确定进度：%1$d%%</string>
+
+    <string name="composer_placeholder">向 Hermes 提问，或输入 / 查看斜杠命令…</string>
+    <string name="composer_label">提示词输入框</string>
+    <string name="action_send">发送消息</string>
+    <string name="action_stop">停止生成</string>
+    <string name="action_slash_commands">斜杠命令</string>
+    <string name="action_attach">附加上下文</string>
+    <string name="action_voice_or_mic">快速检查</string>
+
+    <!-- Status Badges -->
+    <string name="status_connected">已连接</string>
+    <string name="status_connecting">连接中</string>
+    <string name="status_reconnecting">重连中</string>
+    <string name="status_offline">已离线</string>
+    <string name="status_auth_error">需要鉴权</string>
+    <string name="status_mock">Mock 模式</string>
+    <string name="status_badge_a11y">%1$s，%2$s</string>
+
+    <!-- Reconnecting Banner -->
+    <string name="reconnect_banner_title">网关连接已中断</string>
+    <string name="reconnect_banner_detail">第 %1$d 次尝试 · %2$d 秒后重试</string>
+    <string name="reconnect_retry_now">立即重试</string>
+
+    <!-- Danger Approval Card -->
+    <string name="approval_risk_badge">高风险 · 宿主机 Shell</string>
+    <string name="approval_title">是否批准执行特权命令？</string>
+    <string name="approval_rationale">Hermes 请求在目标宿主机上执行可能修改系统状态的命令。</string>
+    <string name="approval_command_label">命令预览</string>
+    <string name="approval_deny">拒绝</string>
+    <string name="approval_once">仅本次允许</string>
+    <string name="approval_session">本会话允许</string>
+    <string name="approval_always">始终允许</string>
+    <string name="approval_always_confirm">再次点击以确认“始终允许”</string>
+    <string name="approval_always_warning">“始终允许”将在当前节点后续自动放行匹配命令。</string>
+
+    <!-- Empty & Error State Views -->
+    <string name="empty_default_title">尚未配置网关节点</string>
+    <string name="empty_default_body">通过 Tailscale、HTTPS 反代或局域网 9119 端口连接远程 hermes serve，或先以 Mock 模式本地体验。</string>
+    <string name="empty_primary_action">连接节点</string>
+    <string name="empty_secondary_action">进入 Mock 模式</string>
+
+    <string name="error_default_surface">WS 4401 · 鉴权失败</string>
+    <string name="error_default_title">网关拒绝了当前凭据</string>
+    <string name="error_default_body">WebSocket 握手阶段的 Token 校验未通过。请核对 Bearer Token 或重新签发连接票据。</string>
+    <string name="error_retry_action">重试握手</string>
+    <string name="error_diagnose_action">打开连接诊断</string>
+
+    <string name="feedback_action_triggered">已选择：%1$s</string>
+    <string name="loading_morph_a11y">Hermes 处理中指示器</string>
+</resources>
