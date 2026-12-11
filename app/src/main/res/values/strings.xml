@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Hermes Master</string>
 
     <!-- Gallery & Theme Controls -->
@@ -31,7 +31,7 @@
 
     <string name="typography_hero_sample">Remote Agent Workbench</string>
     <string name="typography_body_sample">Streaming Markdown replies remain calm and readable across phone, foldable, and tablet widths.</string>
-    <string name="typography_code_sample">hermes serve --host 127.0.0.1 --port 9119</string>
+    <string name="typography_code_sample" tools:ignore="TypographyDashes">hermes serve --host 127.0.0.1 --port 9119</string>
     <string name="typography_telemetry_sample">RTT 24 ms · 1,420 tok · seq #098</string>
 
     <string name="shape_toggle_streaming">Streaming active (tap to toggle)</string>
@@ -101,7 +101,6 @@
 
     <!-- Shared Common Actions -->
     <string name="common_refresh">Refresh</string>
-    <string name="common_dismiss">Dismiss</string>
     <string name="common_clear_filters">Clear filters</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_save">Save</string>

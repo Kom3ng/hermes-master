@@ -589,11 +589,11 @@ private fun CronJobRow(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(text = job.name, style = MaterialTheme.typography.titleSmall)
+                    val nextRunText = job.nextRunAt?.let {
+                        stringResource(R.string.inbox_cron_next_run, it)
+                    }
                     Text(
-                        text = buildString {
-                            append(job.schedule)
-                            job.nextRunAt?.let { append(" · ").append(it) }
-                        },
+                        text = if (nextRunText != null) "${job.schedule} · $nextRunText" else job.schedule,
                         style = HermesTheme.codeTypography.telemetry,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

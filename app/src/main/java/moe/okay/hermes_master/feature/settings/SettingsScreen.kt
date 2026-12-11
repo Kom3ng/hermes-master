@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -258,6 +260,12 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .toggleable(
+                                    value = prefs.useMockMode,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleMockMode,
+                                )
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -269,7 +277,7 @@ fun SettingsScreen(
                             )
                             Switch(
                                 checked = prefs.useMockMode,
-                                onCheckedChange = onToggleMockMode,
+                                onCheckedChange = null,
                             )
                         }
                     }
@@ -366,7 +374,14 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .toggleable(
+                                            value = prefs.dynamicColor,
+                                            role = Role.Switch,
+                                            onValueChange = onDynamicColorChange,
+                                        ),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -377,11 +392,18 @@ fun SettingsScreen(
                                     )
                                     Switch(
                                         checked = prefs.dynamicColor,
-                                        onCheckedChange = onDynamicColorChange,
+                                        onCheckedChange = null,
                                     )
                                 }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .toggleable(
+                                            value = prefs.reducedMotionOverride ?: false,
+                                            role = Role.Switch,
+                                            onValueChange = onReducedMotionChange,
+                                        ),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -392,7 +414,7 @@ fun SettingsScreen(
                                     )
                                     Switch(
                                         checked = prefs.reducedMotionOverride ?: false,
-                                        onCheckedChange = onReducedMotionChange,
+                                        onCheckedChange = null,
                                     )
                                 }
                             }
@@ -775,7 +797,14 @@ private fun GatewayNodeEditorSheet(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .toggleable(
+                    value = allowCleartext,
+                    role = Role.Switch,
+                    onValueChange = { allowCleartext = it },
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -786,7 +815,7 @@ private fun GatewayNodeEditorSheet(
             )
             Switch(
                 checked = allowCleartext,
-                onCheckedChange = { allowCleartext = it },
+                onCheckedChange = null,
             )
         }
 
@@ -803,12 +832,20 @@ private fun GatewayNodeEditorSheet(
             )
             if (hasExistingSecret) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .toggleable(
+                            value = clearExistingSecret,
+                            role = Role.Checkbox,
+                            onValueChange = { clearExistingSecret = it },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Checkbox(
                         checked = clearExistingSecret,
-                        onCheckedChange = { clearExistingSecret = it },
+                        onCheckedChange = null,
                     )
                     Text(
                         text = stringResource(R.string.settings_node_clear_secret),

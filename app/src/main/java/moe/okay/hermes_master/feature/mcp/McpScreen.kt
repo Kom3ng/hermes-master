@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -586,6 +588,15 @@ private fun McpServerDetailPane(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .toggleable(
+                        value = server.enabled,
+                        enabled = "srv:${server.name}" !in busyKeys,
+                        role = Role.Switch,
+                        onValueChange = { onToggleServerEnabled(server.name, it) },
+                    )
+                    .padding(horizontal = 4.dp),
             ) {
                 Text(
                     text = stringResource(R.string.mcp_server_toggle),
@@ -593,7 +604,7 @@ private fun McpServerDetailPane(
                 )
                 Switch(
                     checked = server.enabled,
-                    onCheckedChange = { onToggleServerEnabled(server.name, it) },
+                    onCheckedChange = null,
                     enabled = "srv:${server.name}" !in busyKeys,
                 )
             }

@@ -272,8 +272,7 @@ class RealHermesClient(
             put("surface", "android")
         }
         wsClient.callRpc("prompt.submit", params)
-        Unit
-    }
+    }.map { }
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> = runCatching {
         val gen = _sessions.value.firstOrNull { it.sessionId == sessionId }?.executionGeneration ?: 0L
@@ -285,7 +284,6 @@ class RealHermesClient(
             },
         )
         wsClient.isTurnActive = false
-        Unit
     }
 
     override suspend fun steerSession(sessionId: String, text: String): Result<Unit> = runCatching {
@@ -298,8 +296,7 @@ class RealHermesClient(
                 put("text", text)
             },
         )
-        Unit
-    }
+    }.map { }
 
     override suspend fun respondApproval(
         approvalKey: String,
@@ -454,30 +451,24 @@ class RealHermesClient(
         val node = requireNode()
         val secret = credentialVault.getSecret(node.id)
         when (val res = restClient.controlCronJob(node, secret, jobId, "trigger")) {
-            is RestResult.Success -> {
-                refreshCronJobs()
-                Unit
-            }
+            is RestResult.Success -> refreshCronJobs().getOrThrow()
             is RestResult.Unauthorized -> error(res.message)
             is RestResult.NotFound -> error(res.message)
             is RestResult.Failure -> error(res.message)
         }
-    }
+    }.map { }
 
     override suspend fun setCronPaused(jobId: String, paused: Boolean): Result<Unit> = runCatching {
         val node = requireNode()
         val secret = credentialVault.getSecret(node.id)
         val action = if (paused) "pause" else "resume"
         when (val res = restClient.controlCronJob(node, secret, jobId, action)) {
-            is RestResult.Success -> {
-                refreshCronJobs()
-                Unit
-            }
+            is RestResult.Success -> refreshCronJobs().getOrThrow()
             is RestResult.Unauthorized -> error(res.message)
             is RestResult.NotFound -> error(res.message)
             is RestResult.Failure -> error(res.message)
         }
-    }
+    }.map { }
 
     override suspend fun refreshSkills(): Result<List<SkillItem>> = runCatching {
         val node = requireNode()
@@ -745,9 +736,8 @@ class RealHermesClient(
                 put("profile", currentProfile)
             },
         )
-        refreshProcesses()
-        Unit
-    }
+        refreshProcesses().getOrThrow()
+    }.map { }
 
     override suspend fun runDiagnostics(node: GatewayNodeConfig): ConnectionDiagnostics {
         val secret = credentialVault.getSecret(node.id)
@@ -804,7 +794,7 @@ class RealHermesClient(
             if (commands.isNotEmpty()) {
                 _slashCommands.value = commands
             }
-        }
+        }.getOrElse { }
     }
 
     private fun handleInboundEvent(event: InboundFrame.Event) {
@@ -832,7 +822,9 @@ class RealHermesClient(
 
             "message.start" -> if (sid != null) {
                 val turnId = event.payload.str("turn_id") ?: "turn-${nowMs()}"
-                turnAccumulators.getOrPut(turnId) { TurnSegmentAccumulator(turnId) }
+                if (!turnAccumulators.containsKey(turnId)) {
+                    turnAccumulators[turnId] = TurnSegmentAccumulator(turnId)
+                }
                 ensureStreamingAssistantMessage(sid, turnId)
             }
 
