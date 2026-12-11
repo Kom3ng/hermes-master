@@ -1,0 +1,898 @@
+package moe.okay.hermes_master.feature.chat
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.window.core.layout.WindowSizeClass
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
+import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalCard
+import moe.okay.hermes_master.core.designsystem.components.HermesEmptyStateView
+import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
+import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
+import moe.okay.hermes_master.core.designsystem.components.HermesReconnectingBanner
+import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
+import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
+import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ChatRole
+import moe.okay.hermes_master.core.model.ConnectionState
+import moe.okay.hermes_master.core.model.MessageStatus
+import moe.okay.hermes_master.feature.chat.components.ApprovalInspectorPane
+import moe.okay.hermes_master.feature.chat.components.ChatComposerBar
+import moe.okay.hermes_master.feature.chat.components.ChatMarkdownView
+import moe.okay.hermes_master.feature.chat.components.NodeSwitcherSection
+import moe.okay.hermes_master.feature.chat.components.SessionListPane
+import moe.okay.hermes_master.feature.chat.components.ThinkingSectionCard
+import moe.okay.hermes_master.feature.chat.components.ToolCallStepCard
+import moe.okay.hermes_master.hermesViewModelFactory
+
+@Composable
+fun ChatRoute(
+    container: AppContainer,
+    initialSessionId: String?,
+    onOpenSettings: () -> Unit,
+    onOpenDiagnostics: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chatViewModel: ChatViewModel = viewModel(
+        factory = hermesViewModelFactory { ChatViewModel(container.hermesRepository) },
+    )
+    val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        chatViewModel.ensureConnected()
+    }
+
+    LaunchedEffect(initialSessionId) {
+        if (!initialSessionId.isNullOrBlank()) {
+            chatViewModel.selectSession(initialSessionId)
+        }
+    }
+
+    ChatScreen(
+        uiState = uiState,
+        onSelectSession = chatViewModel::selectSession,
+        onCreateSession = { chatViewModel.createSession() },
+        onSelectNode = chatViewModel::selectNode,
+        onToggleMockMode = chatViewModel::setMockMode,
+        onReconnect = chatViewModel::reconnect,
+        onComposerChanged = chatViewModel::onComposerChanged,
+        onToggleSlashPalette = chatViewModel::toggleSlashPalette,
+        onDismissSlashPalette = chatViewModel::dismissSlashPalette,
+        onDismissNotice = chatViewModel::dismissNotice,
+        onSendPrompt = chatViewModel::sendOrDispatch,
+        onSteerTurn = chatViewModel::steerActiveTurn,
+        onStopStreaming = chatViewModel::interruptActiveTurn,
+        onApprovalDecision = chatViewModel::respondApproval,
+        onOpenSettings = onOpenSettings,
+        onOpenDiagnostics = { onOpenDiagnostics(uiState.activeNode?.id) },
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+fun ChatScreen(
+    uiState: ChatUiState,
+    onSelectSession: (String) -> Unit,
+    onCreateSession: () -> Unit,
+    onSelectNode: (String) -> Unit,
+    onToggleMockMode: (Boolean) -> Unit,
+    onReconnect: () -> Unit,
+    onComposerChanged: (String) -> Unit,
+    onToggleSlashPalette: () -> Unit,
+    onDismissSlashPalette: () -> Unit,
+    onDismissNotice: () -> Unit,
+    onSendPrompt: (String) -> Unit,
+    onSteerTurn: (String) -> Unit,
+    onStopStreaming: () -> Unit,
+    onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val adaptiveInfo = currentWindowAdaptiveInfoV2()
+    val widthClass = adaptiveInfo.windowSizeClass
+    val isExpanded = widthClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val isMedium = !isExpanded && widthClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
+    val isCompact = !isExpanded && !isMedium
+
+    val composerState = rememberTextFieldState()
+    LaunchedEffect(composerState) {
+        snapshotFlow { composerState.text.toString() }
+            .distinctUntilChanged()
+            .collect { text -> onComposerChanged(text) }
+    }
+
+    var showInspectorPane by rememberSaveable { mutableStateOf(isExpanded) }
+    var showNodeBottomSheet by rememberSaveable { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val detailPaneContent: @Composable () -> Unit = {
+        ChatDetailScaffold(
+            uiState = uiState,
+            composerState = composerState,
+            showDrawerMenu = isCompact,
+            showInspectorToggle = true,
+            onOpenDrawer = { scope.launch { drawerState.open() } },
+            onOpenNodeSwitcher = { showNodeBottomSheet = true },
+            onToggleInspector = {
+                if (isExpanded) {
+                    showInspectorPane = !showInspectorPane
+                } else {
+                    showNodeBottomSheet = true
+                }
+            },
+            onOpenSettings = onOpenSettings,
+            onOpenDiagnostics = onOpenDiagnostics,
+            onToggleMockMode = onToggleMockMode,
+            onReconnect = onReconnect,
+            onToggleSlashPalette = onToggleSlashPalette,
+            onDismissSlashPalette = onDismissSlashPalette,
+            onDismissNotice = onDismissNotice,
+            onSendPrompt = onSendPrompt,
+            onSteerTurn = onSteerTurn,
+            onStopStreaming = onStopStreaming,
+            onApprovalDecision = onApprovalDecision,
+        )
+    }
+
+    if (isCompact) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            modifier = modifier.fillMaxSize(),
+            drawerContent = {
+                ModalDrawerSheet(modifier = Modifier.width(310.dp)) {
+                    SessionListPane(
+                        sessions = uiState.sessions,
+                        activeSessionId = uiState.activeSessionId,
+                        onSelectSession = { sid ->
+                            onSelectSession(sid)
+                            scope.launch { drawerState.close() }
+                        },
+                        onCreateSession = {
+                            onCreateSession()
+                            scope.launch { drawerState.close() }
+                        },
+                    )
+                }
+            },
+            content = detailPaneContent,
+        )
+    } else {
+        val directive = calculatePaneScaffoldDirective(adaptiveInfo).let { base ->
+            if (isExpanded && showInspectorPane) {
+                base.copy(maxHorizontalPartitions = 3)
+            } else {
+                base.copy(maxHorizontalPartitions = 2)
+            }
+        }
+        val scaffoldValue = ThreePaneScaffoldValue(
+            primary = PaneAdaptedValue.Expanded,
+            secondary = PaneAdaptedValue.Expanded,
+            tertiary = if (isExpanded && showInspectorPane) {
+                PaneAdaptedValue.Expanded
+            } else {
+                PaneAdaptedValue.Hidden
+            },
+        )
+
+        ListDetailPaneScaffold(
+            directive = directive,
+            value = scaffoldValue,
+            modifier = modifier.fillMaxSize(),
+            listPane = {
+                AnimatedPane {
+                    Surface(
+                        modifier = Modifier.fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        SessionListPane(
+                            sessions = uiState.sessions,
+                            activeSessionId = uiState.activeSessionId,
+                            onSelectSession = onSelectSession,
+                            onCreateSession = onCreateSession,
+                        )
+                    }
+                }
+            },
+            detailPane = {
+                AnimatedPane {
+                    detailPaneContent()
+                }
+            },
+            extraPane = {
+                AnimatedPane {
+                    Surface(
+                        modifier = Modifier.fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        ApprovalInspectorPane(
+                            connectionState = uiState.connectionState,
+                            nodes = uiState.nodes,
+                            activeNode = uiState.activeNode,
+                            useMockMode = uiState.useMockMode,
+                            pendingApprovals = uiState.pendingApprovals,
+                            tokenTotals = uiState.sessionTokenTotals,
+                            onSelectNode = onSelectNode,
+                            onToggleMockMode = onToggleMockMode,
+                            onApprovalDecision = onApprovalDecision,
+                            onOpenDiagnostics = onOpenDiagnostics,
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    if (showNodeBottomSheet) {
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        ModalBottomSheet(
+            onDismissRequest = { showNodeBottomSheet = false },
+            sheetState = sheetState,
+        ) {
+            Box(modifier = Modifier.padding(bottom = 24.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    NodeSwitcherSection(
+                        nodes = uiState.nodes,
+                        activeNodeId = uiState.activeNode?.id,
+                        useMockMode = uiState.useMockMode,
+                        onSelectNode = { nodeId ->
+                            onSelectNode(nodeId)
+                            showNodeBottomSheet = false
+                        },
+                        onToggleMockMode = onToggleMockMode,
+                    )
+                    OutlinedDiagnosticsBar(
+                        nodeName = uiState.activeNode?.name ?: "—",
+                        connectionState = uiState.connectionState,
+                        onOpenDiagnostics = {
+                            showNodeBottomSheet = false
+                            onOpenDiagnostics()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlinedDiagnosticsBar(
+    nodeName: String,
+    connectionState: ConnectionState,
+    onOpenDiagnostics: () -> Unit,
+) {
+    Surface(
+        onClick = onOpenDiagnostics,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(imageVector = HermesIcons.Diagnostics, contentDescription = null)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.error_diagnose_action),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = nodeName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HermesStatusBadge(
+                status = connectionState.toBadgeStatus(),
+                detailText = connectionState.toBadgeDetail(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ChatDetailScaffold(
+    uiState: ChatUiState,
+    composerState: TextFieldState,
+    showDrawerMenu: Boolean,
+    showInspectorToggle: Boolean,
+    onOpenDrawer: () -> Unit,
+    onOpenNodeSwitcher: () -> Unit,
+    onToggleInspector: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onToggleMockMode: (Boolean) -> Unit,
+    onReconnect: () -> Unit,
+    onToggleSlashPalette: () -> Unit,
+    onDismissSlashPalette: () -> Unit,
+    onDismissNotice: () -> Unit,
+    onSendPrompt: (String) -> Unit,
+    onSteerTurn: (String) -> Unit,
+    onStopStreaming: () -> Unit,
+    onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
+
+    LaunchedEffect(uiState.messages.size, lastContentLen, uiState.sessionPendingApprovals.size) {
+        if (uiState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.messages.lastIndex)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    if (showDrawerMenu) {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(
+                                imageVector = HermesIcons.Menu,
+                                contentDescription = stringResource(R.string.nav_sessions_drawer),
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = uiState.activeSession?.title ?: stringResource(R.string.nav_chat),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = uiState.activeNode?.name ?: stringResource(R.string.chat_mock_toggle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    HermesStatusBadge(
+                        status = uiState.connectionState.toBadgeStatus(),
+                        detailText = uiState.connectionState.toBadgeDetail(),
+                        modifier = Modifier
+                            .clickable(onClick = onOpenNodeSwitcher)
+                            .padding(end = 4.dp),
+                    )
+                    if (showInspectorToggle) {
+                        IconButton(onClick = onToggleInspector) {
+                            BadgedBox(
+                                badge = {
+                                    if (uiState.pendingApprovals.isNotEmpty()) {
+                                        Badge {
+                                            Text(uiState.pendingApprovals.size.toString())
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = HermesIcons.Inspect,
+                                    contentDescription = stringResource(R.string.chat_inspector_toggle),
+                                )
+                            }
+                        }
+                    }
+                    if (showDrawerMenu) {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = HermesIcons.Settings,
+                                contentDescription = stringResource(R.string.nav_settings),
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = 820.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    uiState.sessionPendingApprovals.forEach { approval ->
+                        HermesDangerApprovalCard(
+                            riskBadge = "${approval.risk.uppercase()} · ${approval.toolName}",
+                            title = stringResource(R.string.approval_title),
+                            rationale = approval.description.ifBlank {
+                                stringResource(R.string.approval_rationale)
+                            },
+                            commandPreview = approval.command.ifBlank { approval.filePath.orEmpty() },
+                            onDecision = { decision -> onApprovalDecision(approval.key, decision) },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        )
+                    }
+
+                    ChatComposerBar(
+                        textFieldState = composerState,
+                        isStreaming = uiState.isStreaming,
+                        showSlashPalette = uiState.showSlashPalette,
+                        slashSuggestions = uiState.slashSuggestions,
+                        onToggleSlashPalette = onToggleSlashPalette,
+                        onDismissSlashPalette = onDismissSlashPalette,
+                        onSend = onSendPrompt,
+                        onSteer = onSteerTurn,
+                        onStop = onStopStreaming,
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 820.dp),
+            ) {
+                when (val conn = uiState.connectionState) {
+                    is ConnectionState.Reconnecting -> {
+                        val seconds = ((conn.nextRetryDelayMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
+                        HermesReconnectingBanner(
+                            attempt = conn.attempt,
+                            retryInSeconds = seconds,
+                            onRetryNow = onReconnect,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    is ConnectionState.StallProbing -> {
+                        HermesReconnectingBanner(
+                            attempt = conn.consecutiveFailures,
+                            retryInSeconds = 1,
+                            onRetryNow = onReconnect,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                    else -> Unit
+                }
+
+                AnimatedVisibility(visible = uiState.slashOutputNotice != null || uiState.errorBanner != null) {
+                    val notice = uiState.errorBanner ?: uiState.slashOutputNotice.orEmpty()
+                    val isError = uiState.errorBanner != null
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (isError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isError) HermesIcons.Error else HermesIcons.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onDismissNotice) {
+                                Text(stringResource(R.string.chat_slash_dismiss))
+                            }
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (val conn = uiState.connectionState) {
+                        is ConnectionState.AuthRequired -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                HermesErrorRecoveryView(
+                                    surfaceBadge = conn.closeCode?.let { "WS $it · AUTH" }
+                                        ?: stringResource(R.string.error_default_surface),
+                                    title = stringResource(R.string.error_default_title),
+                                    body = conn.reason,
+                                    retryLabel = stringResource(R.string.error_retry_action),
+                                    onRetry = onReconnect,
+                                    diagnoseLabel = stringResource(R.string.error_diagnose_action),
+                                    onDiagnose = onOpenDiagnostics,
+                                )
+                            }
+                        }
+                        is ConnectionState.Connecting,
+                        is ConnectionState.Handshaking,
+                        -> {
+                            if (uiState.messages.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    HermesLoadingMorph(
+                                        contentDescription = stringResource(R.string.loading_morph_a11y),
+                                        size = 64.dp,
+                                        contained = true,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.chat_connecting_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(top = 16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.chat_connecting_detail),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                            } else {
+                                ChatMessagesList(
+                                    messages = uiState.messages,
+                                    listState = listState,
+                                )
+                            }
+                        }
+                        is ConnectionState.Disconnected -> {
+                            if (uiState.messages.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(20.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    HermesEmptyStateView(
+                                        title = stringResource(R.string.chat_disconnect_title),
+                                        body = conn.reason ?: stringResource(R.string.chat_disconnect_body),
+                                        primaryActionLabel = stringResource(R.string.chat_reconnect_action),
+                                        onPrimaryAction = onReconnect,
+                                        secondaryActionLabel = stringResource(R.string.empty_secondary_action),
+                                        onSecondaryAction = { onToggleMockMode(true) },
+                                    )
+                                }
+                            } else {
+                                ChatMessagesList(
+                                    messages = uiState.messages,
+                                    listState = listState,
+                                )
+                            }
+                        }
+                        else -> {
+                            if (uiState.messages.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(20.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    val healthPrompt = stringResource(R.string.chat_quick_prompt_health)
+                                    val dangerPrompt = stringResource(R.string.chat_quick_prompt_danger)
+                                    HermesEmptyStateView(
+                                        title = stringResource(R.string.chat_empty_title),
+                                        body = stringResource(R.string.chat_empty_body),
+                                        primaryActionLabel = healthPrompt,
+                                        onPrimaryAction = { onSendPrompt(healthPrompt) },
+                                        secondaryActionLabel = dangerPrompt,
+                                        onSecondaryAction = { onSendPrompt(dangerPrompt) },
+                                    )
+                                    FlowRow(
+                                        modifier = Modifier.padding(top = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        AssistChip(
+                                            onClick = { onSendPrompt("/status") },
+                                            label = { Text("/status") },
+                                        )
+                                        AssistChip(
+                                            onClick = { onSendPrompt("/help") },
+                                            label = { Text("/help") },
+                                        )
+                                    }
+                                }
+                            } else {
+                                ChatMessagesList(
+                                    messages = uiState.messages,
+                                    listState = listState,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMessagesList(
+    messages: List<ChatMessage>,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(messages, key = { it.id }) { msg ->
+            ChatMessageBubble(message = msg)
+        }
+    }
+}
+
+@Composable
+private fun ChatMessageBubble(message: ChatMessage) {
+    val isUser = message.role == ChatRole.USER
+    val isSystem = message.role == ChatRole.SYSTEM
+
+    if (isSystem) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = HermesIcons.Steer,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        return
+    }
+
+    val containerColor = if (isUser) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val contentColor = if (isUser) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = if (isUser) 520.dp else 820.dp),
+            shape = MaterialTheme.shapes.large,
+            color = containerColor,
+            contentColor = contentColor,
+            border = if (!isUser) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            } else {
+                null
+            },
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isUser) R.string.chat_role_you else R.string.chat_role_hermes,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isUser) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                    when (message.status) {
+                        MessageStatus.STREAMING -> {
+                            HermesLoadingMorph(
+                                contentDescription = stringResource(R.string.loading_morph_a11y),
+                                size = 20.dp,
+                            )
+                        }
+                        MessageStatus.INTERRUPTED -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = HermesTheme.extendedColors.warningContainer,
+                                contentColor = HermesTheme.extendedColors.onWarningContainer,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_interrupted_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        MessageStatus.ERROR -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_error_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        MessageStatus.COMPLETE -> Unit
+                    }
+                }
+
+                if (message.reasoningText.isNotBlank()) {
+                    ThinkingSectionCard(
+                        reasoningText = message.reasoningText,
+                        isStreaming = message.status == MessageStatus.STREAMING && message.content.isBlank(),
+                    )
+                }
+
+                message.toolCalls.forEach { step ->
+                    ToolCallStepCard(step = step)
+                }
+
+                if (message.content.isNotBlank()) {
+                    if (isUser) {
+                        Text(
+                            text = message.content,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    } else {
+                        ChatMarkdownView(markdown = message.content)
+                    }
+                }
+
+                if (!message.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Text(
+                            text = message.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+
+                val usage = message.usage
+                if (usage != null && message.status == MessageStatus.COMPLETE) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text(
+                        text = stringResource(
+                            R.string.chat_usage_format,
+                            usage.inputTokens,
+                            usage.outputTokens,
+                            usage.reasoningTokens,
+                        ),
+                        style = HermesTheme.codeTypography.telemetry,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}

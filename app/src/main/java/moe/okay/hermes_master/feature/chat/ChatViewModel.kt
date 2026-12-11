@@ -1,0 +1,293 @@
+package moe.okay.hermes_master.feature.chat
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
+import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ConnectionState
+import moe.okay.hermes_master.core.model.HermesUserPreferences
+import moe.okay.hermes_master.core.model.PendingApproval
+import moe.okay.hermes_master.core.model.SessionSummary
+import moe.okay.hermes_master.core.model.SlashCommandItem
+import moe.okay.hermes_master.data.hermes.HermesRepository
+
+private data class ClientChatSnapshot(
+    val connectionState: ConnectionState,
+    val sessions: List<SessionSummary>,
+    val activeSessionId: String?,
+    val messagesBySession: Map<String, List<ChatMessage>>,
+    val pendingApprovals: List<PendingApproval>,
+    val slashCommands: List<SlashCommandItem>,
+)
+
+private data class LocalChatControls(
+    val slashSuggestions: List<SlashCommandItem> = emptyList(),
+    val showSlashPalette: Boolean = false,
+    val slashOutputNotice: String? = null,
+    val errorBanner: String? = null,
+    val submittingApprovalKeys: Set<String> = emptySet(),
+)
+
+class ChatViewModel(
+    private val repository: HermesRepository,
+) : ViewModel() {
+
+    private val localControls = MutableStateFlow(LocalChatControls())
+
+    private val clientSnapshot = combine(
+        combine(
+            repository.observeFromActiveClient { it.connectionState },
+            repository.observeFromActiveClient { it.sessions },
+            repository.observeFromActiveClient { it.activeSessionId },
+            repository.observeFromActiveClient { it.messagesBySession },
+            repository.observeFromActiveClient { it.pendingApprovals },
+        ) { connectionState, sessions, activeSessionId, messagesBySession, pendingApprovals ->
+            ClientChatSnapshot(
+                connectionState = connectionState,
+                sessions = sessions,
+                activeSessionId = activeSessionId,
+                messagesBySession = messagesBySession,
+                pendingApprovals = pendingApprovals,
+                slashCommands = emptyList(),
+            )
+        },
+        repository.observeFromActiveClient { it.slashCommands },
+    ) { snapshot, slashCommands ->
+        snapshot.copy(slashCommands = slashCommands)
+    }
+
+    val uiState: StateFlow<ChatUiState> = combine(
+        repository.preferences,
+        clientSnapshot,
+        localControls,
+    ) { prefs: HermesUserPreferences, snap: ClientChatSnapshot, local: LocalChatControls ->
+        val resolvedSessionId = snap.activeSessionId ?: snap.sessions.firstOrNull()?.sessionId
+        val messages = if (resolvedSessionId != null) {
+            snap.messagesBySession[resolvedSessionId].orEmpty()
+        } else {
+            emptyList()
+        }
+        val activeSession = snap.sessions.firstOrNull { it.sessionId == resolvedSessionId }
+        val sessionApprovals = snap.pendingApprovals.filter {
+            resolvedSessionId == null || it.sessionId == resolvedSessionId || it.sessionId.isBlank()
+        }
+        val suggestions = if (local.slashSuggestions.isNotEmpty() || local.showSlashPalette) {
+            local.slashSuggestions.ifEmpty { snap.slashCommands }
+        } else {
+            snap.slashCommands
+        }
+
+        ChatUiState(
+            connectionState = snap.connectionState,
+            nodes = prefs.nodes,
+            activeNode = prefs.activeNode,
+            useMockMode = prefs.useMockMode,
+            sessions = snap.sessions,
+            activeSessionId = resolvedSessionId,
+            activeSession = activeSession,
+            messages = messages,
+            pendingApprovals = snap.pendingApprovals,
+            sessionPendingApprovals = sessionApprovals,
+            slashCommands = snap.slashCommands,
+            slashSuggestions = suggestions,
+            showSlashPalette = local.showSlashPalette,
+            isStreaming = messages.hasStreamingTurn() || activeSession?.running == true,
+            slashOutputNotice = local.slashOutputNotice,
+            errorBanner = local.errorBanner,
+            submittingApprovalKeys = local.submittingApprovalKeys,
+            sessionTokenTotals = messages.accumulateTokenUsage(),
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = ChatUiState(),
+    )
+
+    fun ensureConnected() {
+        val state = repository.activeClient.value.connectionState.value
+        if (state is ConnectionState.Idle || state is ConnectionState.Disconnected) {
+            viewModelScope.launch {
+                repository.connectActiveNode()
+            }
+        }
+    }
+
+    fun reconnect() {
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null) }
+            repository.connectActiveNode()
+        }
+    }
+
+    fun selectNode(nodeId: String) {
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null, showSlashPalette = false) }
+            repository.switchNode(nodeId)
+        }
+    }
+
+    fun setMockMode(enabled: Boolean) {
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null, showSlashPalette = false) }
+            repository.setMockMode(enabled)
+        }
+    }
+
+    fun createSession(title: String? = null) {
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null) }
+            repository.activeClient.value.createSession(title)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to create session") }
+                }
+        }
+    }
+
+    fun selectSession(sessionId: String) {
+        viewModelScope.launch {
+            if (sessionId == repository.activeClient.value.activeSessionId.value) return@launch
+            localControls.update { it.copy(errorBanner = null) }
+            repository.activeClient.value.openSession(sessionId)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to open session") }
+                }
+        }
+    }
+
+    fun onComposerChanged(rawText: String) {
+        val prefix = SlashCommandHelper.extractActiveSlashPrefix(rawText)
+        if (prefix == null) {
+            if (localControls.value.showSlashPalette) {
+                localControls.update { it.copy(showSlashPalette = false, slashSuggestions = emptyList()) }
+            }
+            return
+        }
+        val cached = SlashCommandHelper.filterSuggestions(
+            prefix = prefix,
+            commands = repository.activeClient.value.slashCommands.value,
+        )
+        localControls.update {
+            it.copy(
+                showSlashPalette = true,
+                slashSuggestions = cached,
+            )
+        }
+        viewModelScope.launch {
+            val sessionId = uiState.value.activeSessionId
+            repository.activeClient.value.fetchSlashSuggestions(prefix, sessionId)
+                .onSuccess { remote ->
+                    if (localControls.value.showSlashPalette) {
+                        localControls.update { it.copy(slashSuggestions = remote) }
+                    }
+                }
+        }
+    }
+
+    fun toggleSlashPalette() {
+        val next = !localControls.value.showSlashPalette
+        localControls.update {
+            it.copy(
+                showSlashPalette = next,
+                slashSuggestions = if (next) repository.activeClient.value.slashCommands.value else emptyList(),
+            )
+        }
+    }
+
+    fun dismissSlashPalette() {
+        localControls.update { it.copy(showSlashPalette = false) }
+    }
+
+    fun dismissNotice() {
+        localControls.update { it.copy(slashOutputNotice = null, errorBanner = null) }
+    }
+
+    fun sendOrDispatch(rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return
+
+        localControls.update { it.copy(showSlashPalette = false, errorBanner = null) }
+        viewModelScope.launch {
+            val client = repository.activeClient.value
+            val sessionId = uiState.value.activeSessionId
+                ?: client.createSession().getOrElse { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Unable to start session") }
+                    return@launch
+                }.sessionId
+
+            if (SlashCommandHelper.isSlashCommandSubmission(trimmed) &&
+                SlashCommandHelper.shouldDispatchAsRpcSlash(trimmed)
+            ) {
+                client.dispatchSlashCommand(trimmed, sessionId)
+                    .onSuccess { result ->
+                        val summary = result.output
+                            ?: result.message
+                            ?: result.notice
+                            ?: result.display
+                            ?: "Executed $trimmed"
+                        localControls.update { it.copy(slashOutputNotice = summary) }
+                    }
+                    .onFailure { err ->
+                        localControls.update {
+                            it.copy(errorBanner = err.message ?: "Slash command failed")
+                        }
+                    }
+            } else {
+                client.sendPrompt(sessionId, trimmed)
+                    .onFailure { err ->
+                        localControls.update { it.copy(errorBanner = err.message ?: "Failed to send prompt") }
+                    }
+            }
+        }
+    }
+
+    fun steerActiveTurn(rawText: String) {
+        val trimmed = rawText.trim()
+        val sessionId = uiState.value.activeSessionId ?: return
+        if (trimmed.isEmpty()) return
+
+        viewModelScope.launch {
+            localControls.update { it.copy(showSlashPalette = false, errorBanner = null) }
+            repository.activeClient.value.steerSession(sessionId, trimmed)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to steer turn") }
+                }
+        }
+    }
+
+    fun interruptActiveTurn() {
+        val sessionId = uiState.value.activeSessionId ?: return
+        viewModelScope.launch {
+            repository.activeClient.value.interruptSession(sessionId)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to interrupt turn") }
+                }
+        }
+    }
+
+    fun respondApproval(approvalKey: String, decision: HermesApprovalDecision) {
+        viewModelScope.launch {
+            localControls.update {
+                it.copy(
+                    errorBanner = null,
+                    submittingApprovalKeys = it.submittingApprovalKeys + approvalKey,
+                )
+            }
+            repository.activeClient.value.respondApproval(
+                approvalKey = approvalKey,
+                choice = decision.toApprovalChoice(),
+            ).onFailure { err ->
+                localControls.update { it.copy(errorBanner = err.message ?: "Approval response failed") }
+            }
+            localControls.update {
+                it.copy(submittingApprovalKeys = it.submittingApprovalKeys - approvalKey)
+            }
+        }
+    }
+}

@@ -86,4 +86,88 @@
 
     <string name="feedback_action_triggered">已选择：%1$s</string>
     <string name="loading_morph_a11y">Hermes 处理中指示器</string>
+
+    <!-- Navigation Destinations -->
+    <string name="nav_chat">对话</string>
+    <string name="nav_inbox">收件箱</string>
+    <string name="nav_skills">技能</string>
+    <string name="nav_mcp">MCP</string>
+    <string name="nav_terminal">终端</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_expand_rail">展开导航栏</string>
+    <string name="nav_collapse_rail">收起导航栏</string>
+    <string name="nav_back">返回上一页</string>
+    <string name="nav_sessions_drawer">打开会话列表抽屉</string>
+
+    <!-- Chat Workbench -->
+    <string name="chat_new_session">新建会话</string>
+    <string name="chat_sessions_title">会话列表</string>
+    <string name="chat_empty_title">开启 Hermes 对话</string>
+    <string name="chat_empty_body">输入指令开始交互、输入 / 唤起网关斜杠命令，或触发模拟危险命令以预览 M3 Expressive 安全审批流。</string>
+    <string name="chat_quick_prompt_health">检查网关健康状态</string>
+    <string name="chat_quick_prompt_danger">sudo deploy release</string>
+    <string name="chat_thinking_title">推理轨迹</string>
+    <string name="chat_thinking_streaming">推理中…</string>
+    <string name="chat_tool_status_generating">生成参数中</string>
+    <string name="chat_tool_status_running">执行中</string>
+    <string name="chat_tool_status_completed">已完成</string>
+    <string name="chat_tool_status_failed">已失败</string>
+    <string name="chat_tool_redacted">敏感字段已脱敏</string>
+    <string name="chat_tool_args_label">调用参数</string>
+    <string name="chat_tool_diff_label">变更 Diff 预览</string>
+    <string name="chat_code_copy">复制</string>
+    <string name="chat_code_copied">已复制</string>
+    <string name="chat_code_default_lang">代码</string>
+    <string name="chat_steer_action">途中纠偏转向</string>
+    <string name="chat_slash_header">网关斜杠命令</string>
+    <string name="chat_slash_dismiss">关闭</string>
+    <string name="chat_interrupted_badge">已中断</string>
+    <string name="chat_error_badge">轮次异常</string>
+    <string name="chat_inspector_toggle">切换检查面板</string>
+    <string name="chat_node_switcher_title">网关节点</string>
+    <string name="chat_mock_toggle">离线演示沙盒（Mock 模式）</string>
+    <string name="chat_pending_approvals_title">待处理审批 (%1$d)</string>
+    <string name="chat_no_pending_approvals">当前暂无待审批命令。</string>
+    <string name="chat_telemetry_title">网关遥测状态</string>
+    <string name="chat_usage_format">输入 %1$d · 输出 %2$d · 推理 %3$d tok</string>
+    <string name="chat_connecting_title">正在连接 Hermes 网关</string>
+    <string name="chat_connecting_detail">正在执行 WebSocket 握手与会话恢复…</string>
+    <string name="chat_disconnect_title">网关已断开</string>
+    <string name="chat_disconnect_body">当前未连接到所选网关节点。</string>
+    <string name="chat_reconnect_action">重新连接</string>
+    <string name="chat_role_you">你</string>
+    <string name="chat_role_hermes">Hermes</string>
+
+    <!-- Workspace Preview & Settings Screens (Milestone 3 Routes) -->
+    <string name="inbox_title">收件箱与定时任务</string>
+    <string name="inbox_subtitle">来自 hermes serve 的定时投递结果</string>
+    <string name="inbox_continue_in_chat">转入会话继续追问</string>
+    <string name="inbox_readonly_running">运行中只读保护</string>
+    <string name="inbox_unread">未读</string>
+    <string name="inbox_cron_section">定时任务列表 (%1$d)</string>
+
+    <string name="skills_title">Skills 与记忆</string>
+    <string name="skills_subtitle">宿主机 SKILL.md 目录与 SOUL/Memory 文档</string>
+    <string name="skills_locked">已锁定</string>
+    <string name="skills_enabled">已启用</string>
+    <string name="skills_disabled">已禁用</string>
+    <string name="skills_memory_section">记忆与人格文档 (%1$s)</string>
+
+    <string name="mcp_title">MCP 控制台</string>
+    <string name="mcp_subtitle">已连接服务器与单工具权限策略</string>
+    <string name="mcp_tools_count">已配置 %1$d 个工具</string>
+
+    <string name="terminal_title">宿主机终端</string>
+    <string name="terminal_subtitle">双模 PTY 与 RPC 回退视口</string>
+    <string name="terminal_processes_title">受控后台进程 (%1$d)</string>
+
+    <string name="settings_title">节点与设置</string>
+    <string name="settings_subtitle">多网关节点、Tink 凭据库与 M3E 外观</string>
+    <string name="settings_appearance_section">主题与无障碍</string>
+    <string name="settings_tools_section">连接诊断与设计系统</string>
+    <string name="settings_open_diagnostics">运行连接诊断</string>
+    <string name="settings_open_gallery">打开 M3 Expressive 画廊</string>
+
+    <string name="diagnostics_title">连接诊断</string>
+    <string name="diagnostics_run">执行探测</string>
 </resources>

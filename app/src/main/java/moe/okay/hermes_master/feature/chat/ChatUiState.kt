@@ -1,0 +1,89 @@
+package moe.okay.hermes_master.feature.chat
+
+import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
+import moe.okay.hermes_master.core.designsystem.components.HermesConnectionStatus
+import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ConnectionState
+import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.MessageStatus
+import moe.okay.hermes_master.core.model.PendingApproval
+import moe.okay.hermes_master.core.model.SessionSummary
+import moe.okay.hermes_master.core.model.SlashCommandItem
+import moe.okay.hermes_master.core.model.TokenUsage
+
+data class ChatUiState(
+    val connectionState: ConnectionState = ConnectionState.Idle,
+    val nodes: List<GatewayNodeConfig> = emptyList(),
+    val activeNode: GatewayNodeConfig? = null,
+    val useMockMode: Boolean = true,
+    val sessions: List<SessionSummary> = emptyList(),
+    val activeSessionId: String? = null,
+    val activeSession: SessionSummary? = null,
+    val messages: List<ChatMessage> = emptyList(),
+    val pendingApprovals: List<PendingApproval> = emptyList(),
+    val sessionPendingApprovals: List<PendingApproval> = emptyList(),
+    val slashCommands: List<SlashCommandItem> = emptyList(),
+    val slashSuggestions: List<SlashCommandItem> = emptyList(),
+    val showSlashPalette: Boolean = false,
+    val isStreaming: Boolean = false,
+    val slashOutputNotice: String? = null,
+    val errorBanner: String? = null,
+    val submittingApprovalKeys: Set<String> = emptySet(),
+    val sessionTokenTotals: TokenUsage = TokenUsage(),
+)
+
+fun ConnectionState.toBadgeStatus(): HermesConnectionStatus = when (this) {
+    is ConnectionState.Ready -> if (isMock) HermesConnectionStatus.Mock else HermesConnectionStatus.Connected
+    is ConnectionState.Connecting,
+    is ConnectionState.Handshaking,
+    -> HermesConnectionStatus.Connecting
+    is ConnectionState.Reconnecting,
+    is ConnectionState.StallProbing,
+    -> HermesConnectionStatus.Reconnecting
+    is ConnectionState.AuthRequired -> HermesConnectionStatus.AuthError
+    ConnectionState.Idle,
+    is ConnectionState.Disconnected,
+    -> HermesConnectionStatus.Offline
+}
+
+fun ConnectionState.toBadgeDetail(): String? = when (this) {
+    is ConnectionState.Ready -> rttMs?.let { "${it} ms" } ?: if (isMock) "9119" else null
+    is ConnectionState.Connecting -> if (attempt > 0) "#$attempt" else null
+    is ConnectionState.Handshaking -> if (resumedHandshake) "resume" else "hello"
+    is ConnectionState.Reconnecting -> "#$attempt"
+    is ConnectionState.StallProbing -> "probe #$consecutiveFailures"
+    is ConnectionState.AuthRequired -> closeCode?.let { "WS $it" } ?: "auth"
+    is ConnectionState.Disconnected -> null
+    ConnectionState.Idle -> null
+}
+
+fun HermesApprovalDecision.toApprovalChoice(): ApprovalChoice = when (this) {
+    HermesApprovalDecision.Deny -> ApprovalChoice.DENY
+    HermesApprovalDecision.Once -> ApprovalChoice.ONCE
+    HermesApprovalDecision.Session -> ApprovalChoice.SESSION
+    HermesApprovalDecision.Always -> ApprovalChoice.ALWAYS
+}
+
+fun List<ChatMessage>.hasStreamingTurn(): Boolean =
+    any { it.status == MessageStatus.STREAMING }
+
+fun List<ChatMessage>.accumulateTokenUsage(): TokenUsage {
+    var input = 0
+    var output = 0
+    var reasoning = 0
+    var cached = 0
+    for (msg in this) {
+        val usage = msg.usage ?: continue
+        input += usage.inputTokens
+        output += usage.outputTokens
+        reasoning += usage.reasoningTokens
+        cached += usage.cachedInputTokens
+    }
+    return TokenUsage(
+        inputTokens = input,
+        outputTokens = output,
+        reasoningTokens = reasoning,
+        cachedInputTokens = cached,
+    )
+}

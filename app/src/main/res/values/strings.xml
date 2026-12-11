@@ -86,4 +86,88 @@
 
     <string name="feedback_action_triggered">%1$s selected</string>
     <string name="loading_morph_a11y">Hermes processing indicator</string>
+
+    <!-- Navigation Destinations -->
+    <string name="nav_chat">Chat</string>
+    <string name="nav_inbox">Inbox</string>
+    <string name="nav_skills">Skills</string>
+    <string name="nav_mcp">MCP</string>
+    <string name="nav_terminal">Terminal</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_expand_rail">Expand navigation rail</string>
+    <string name="nav_collapse_rail">Collapse navigation rail</string>
+    <string name="nav_back">Navigate back</string>
+    <string name="nav_sessions_drawer">Open sessions drawer</string>
+
+    <!-- Chat Workbench -->
+    <string name="chat_new_session">New session</string>
+    <string name="chat_sessions_title">Sessions</string>
+    <string name="chat_empty_title">Start a Hermes conversation</string>
+    <string name="chat_empty_body">Send a prompt, type / for gateway commands, or trigger a simulated dangerous command to preview M3 Expressive approvals.</string>
+    <string name="chat_quick_prompt_health">Check gateway health</string>
+    <string name="chat_quick_prompt_danger">sudo deploy release</string>
+    <string name="chat_thinking_title">Reasoning trace</string>
+    <string name="chat_thinking_streaming">Reasoning…</string>
+    <string name="chat_tool_status_generating">Generating</string>
+    <string name="chat_tool_status_running">Running</string>
+    <string name="chat_tool_status_completed">Completed</string>
+    <string name="chat_tool_status_failed">Failed</string>
+    <string name="chat_tool_redacted">Secrets redacted</string>
+    <string name="chat_tool_args_label">Arguments</string>
+    <string name="chat_tool_diff_label">Diff preview</string>
+    <string name="chat_code_copy">Copy</string>
+    <string name="chat_code_copied">Copied</string>
+    <string name="chat_code_default_lang">code</string>
+    <string name="chat_steer_action">Steer turn</string>
+    <string name="chat_slash_header">Gateway slash commands</string>
+    <string name="chat_slash_dismiss">Dismiss</string>
+    <string name="chat_interrupted_badge">Interrupted</string>
+    <string name="chat_error_badge">Turn error</string>
+    <string name="chat_inspector_toggle">Toggle inspector</string>
+    <string name="chat_node_switcher_title">Gateway Nodes</string>
+    <string name="chat_mock_toggle">Offline Demo Sandbox (Mock)</string>
+    <string name="chat_pending_approvals_title">Pending Approvals (%1$d)</string>
+    <string name="chat_no_pending_approvals">No pending command approvals.</string>
+    <string name="chat_telemetry_title">Gateway Telemetry</string>
+    <string name="chat_usage_format">In %1$d · Out %2$d · Reasoning %3$d tok</string>
+    <string name="chat_connecting_title">Connecting to Hermes Gateway</string>
+    <string name="chat_connecting_detail">Performing WebSocket handshake and session recovery…</string>
+    <string name="chat_disconnect_title">Gateway disconnected</string>
+    <string name="chat_disconnect_body">No active connection to the selected gateway node.</string>
+    <string name="chat_reconnect_action">Reconnect</string>
+    <string name="chat_role_you">You</string>
+    <string name="chat_role_hermes">Hermes</string>
+
+    <!-- Workspace Preview & Settings Screens (Milestone 3 Routes) -->
+    <string name="inbox_title">Inbox &amp; Routines</string>
+    <string name="inbox_subtitle">Scheduled cron deliveries from hermes serve</string>
+    <string name="inbox_continue_in_chat">Continue in Chat</string>
+    <string name="inbox_readonly_running">Read-only while running</string>
+    <string name="inbox_unread">Unread</string>
+    <string name="inbox_cron_section">Scheduled Routines (%1$d)</string>
+
+    <string name="skills_title">Skills &amp; Memory</string>
+    <string name="skills_subtitle">Host SKILL.md catalog &amp; SOUL/Memory docs</string>
+    <string name="skills_locked">Locked</string>
+    <string name="skills_enabled">Enabled</string>
+    <string name="skills_disabled">Disabled</string>
+    <string name="skills_memory_section">Memory &amp; Persona (%1$s)</string>
+
+    <string name="mcp_title">MCP Console</string>
+    <string name="mcp_subtitle">Connected servers &amp; per-tool policies</string>
+    <string name="mcp_tools_count">%1$d tools configured</string>
+
+    <string name="terminal_title">Host Terminal</string>
+    <string name="terminal_subtitle">Dual-mode PTY &amp; RPC fallback viewport</string>
+    <string name="terminal_processes_title">Tracked Processes (%1$d)</string>
+
+    <string name="settings_title">Machines &amp; Settings</string>
+    <string name="settings_subtitle">Gateway nodes, Tink vault &amp; M3E appearance</string>
+    <string name="settings_appearance_section">Theme &amp; Accessibility</string>
+    <string name="settings_tools_section">Diagnostics &amp; Design System</string>
+    <string name="settings_open_diagnostics">Run connection diagnostics</string>
+    <string name="settings_open_gallery">Open M3 Expressive Gallery</string>
+
+    <string name="diagnostics_title">Connection Diagnostics</string>
+    <string name="diagnostics_run">Run probe</string>
 </resources>
