@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -186,9 +188,12 @@ fun ToolCallStepCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!step.progressMessage.isNullOrBlank() || !step.resultSummary.isNullOrBlank()) {
+                    val subtitle = step.context?.takeIf { it.isNotBlank() }
+                        ?: step.progressMessage?.takeIf { it.isNotBlank() }
+                        ?: step.resultSummary?.takeIf { it.isNotBlank() }
+                    if (subtitle != null) {
                         Text(
-                            text = step.resultSummary ?: step.progressMessage.orEmpty(),
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = extended.onToolCallContainer.copy(alpha = 0.78f),
                             maxLines = 1,
@@ -266,7 +271,8 @@ fun ToolCallStepCard(
                         }
                     }
 
-                    if (step.argsPreview.isNotBlank()) {
+                    val argsDisplay = step.argsPreview.ifBlank { step.context.orEmpty() }
+                    if (argsDisplay.isNotBlank()) {
                         Text(
                             text = stringResource(R.string.chat_tool_args_label),
                             style = MaterialTheme.typography.labelSmall,
@@ -277,10 +283,35 @@ fun ToolCallStepCard(
                             contentColor = extended.onCodeSurface,
                         ) {
                             Text(
-                                text = step.argsPreview,
+                                text = argsDisplay,
                                 style = HermesTheme.codeTypography.codeBlock,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(10.dp),
+                            )
+                        }
+                    }
+
+                    val outputDisplay = step.outputText?.takeIf { it.isNotBlank() }
+                        ?: step.resultSummary?.takeIf { it.isNotBlank() }
+                    if (outputDisplay != null) {
+                        Text(
+                            text = stringResource(R.string.chat_tool_output_label),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = extended.codeSurface,
+                            contentColor = extended.onCodeSurface,
+                        ) {
+                            Text(
+                                text = outputDisplay,
+                                style = HermesTheme.codeTypography.codeBlock,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 280.dp)
+                                    .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
                                     .padding(10.dp),
                             )
@@ -306,6 +337,14 @@ fun ToolCallStepCard(
                                     .padding(10.dp),
                             )
                         }
+                    }
+
+                    if (argsDisplay.isBlank() && outputDisplay == null && step.inlineDiff.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.chat_tool_no_details),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = extended.onToolCallContainer.copy(alpha = 0.7f),
+                        )
                     }
                 }
             }

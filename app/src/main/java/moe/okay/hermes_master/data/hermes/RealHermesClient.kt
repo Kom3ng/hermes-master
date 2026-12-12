@@ -1116,48 +1116,98 @@ class RealHermesClient(
         val payload = event.payload
         val explicitToolId = payload.str("tool_id")
         val name = payload.str("name") ?: explicitToolId ?: return
-        val toolId = explicitToolId ?: name
         updateStreamingAssistant(sessionId, turnId) { msg ->
             val currentTools = msg.toolCalls.toMutableList()
-            val directIndex = currentTools.indexOfFirst { it.toolId == toolId }
-            val placeholderIndex = if (directIndex < 0 && explicitToolId != null) {
-                currentTools.indexOfFirst {
-                    it.status == ToolCallStatus.GENERATING && it.name == name && it.toolId == name
+            val directIndex = if (explicitToolId != null) {
+                currentTools.indexOfFirst { it.toolId == explicitToolId }
+            } else {
+                -1
+            }
+            val generatingIndex = currentTools.indexOfLast {
+                it.status == ToolCallStatus.GENERATING && it.name == name
+            }
+            val runningSyntheticIndex = if (explicitToolId == null) {
+                currentTools.indexOfLast {
+                    it.status == ToolCallStatus.RUNNING &&
+                        it.name == name &&
+                        (it.toolId == name || it.toolId.startsWith("tool-live-"))
                 }
             } else {
                 -1
             }
-            val index = if (directIndex >= 0) directIndex else placeholderIndex
+
+            val index = when {
+                directIndex >= 0 -> directIndex
+                event.type == "tool.generating" && generatingIndex >= 0 -> generatingIndex
+                event.type != "tool.generating" && generatingIndex >= 0 -> generatingIndex
+                runningSyntheticIndex >= 0 -> runningSyntheticIndex
+                else -> -1
+            }
+
+            val assignedToolId = explicitToolId
+                ?: if (event.type == "tool.generating") {
+                    name
+                } else {
+                    "tool-live-$name-${currentTools.size}"
+                }
+
             val base = if (index >= 0) {
-                currentTools[index].let {
-                    if (explicitToolId != null && it.toolId != explicitToolId) {
-                        it.copy(toolId = explicitToolId)
+                currentTools[index].let { existing ->
+                    if (explicitToolId != null && existing.toolId != explicitToolId) {
+                        existing.copy(toolId = explicitToolId)
                     } else {
-                        it
+                        existing
                     }
                 }
             } else {
-                ToolCallStep(toolId = toolId, name = name)
+                ToolCallStep(toolId = assignedToolId, name = name)
             }
+
             val updated = when (event.type) {
                 "tool.generating" -> base.copy(status = ToolCallStatus.GENERATING)
-                "tool.start" -> base.copy(
-                    status = ToolCallStatus.RUNNING,
-                    context = payload.str("context"),
-                    argsPreview = payload.str("args_text") ?: payload.str("preview").orEmpty(),
-                )
+                "tool.start" -> {
+                    val formattedArgs = ToolPayloadFormatter.formatArgs(
+                        toolName = name,
+                        argsElement = payload["args"] ?: payload["arguments"] ?: payload["input"],
+                        fallbackArgsText = payload.str("args_text") ?: payload.str("preview"),
+                        fallbackContext = payload.str("context"),
+                    )
+                    base.copy(
+                        status = ToolCallStatus.RUNNING,
+                        context = formattedArgs.contextPreview ?: base.context,
+                        argsPreview = formattedArgs.argsPreview.ifBlank { base.argsPreview },
+                    )
+                }
                 "tool.progress" -> base.copy(
                     status = ToolCallStatus.RUNNING,
                     progressPercent = (payload["percent"] as? JsonPrimitive)?.intOrNull,
                     progressMessage = payload.str("message"),
                 )
-                "tool.complete" -> base.copy(
-                    status = ToolCallStatus.COMPLETED,
-                    progressPercent = 100,
-                    durationSeconds = payload["duration_s"]?.let { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() },
-                    resultSummary = payload.str("summary") ?: payload.str("result_text"),
-                    inlineDiff = payload.str("inline_diff"),
-                )
+                "tool.complete" -> {
+                    val formattedArgs = ToolPayloadFormatter.formatArgs(
+                        toolName = name,
+                        argsElement = payload["args"] ?: payload["arguments"],
+                        fallbackArgsText = payload.str("args_text") ?: payload.str("preview"),
+                        fallbackContext = payload.str("context"),
+                    )
+                    val formattedResult = ToolPayloadFormatter.formatResult(
+                        toolName = name,
+                        resultElement = payload["result"],
+                        rawContentText = payload.str("result_text"),
+                        explicitSummary = payload.str("summary"),
+                        explicitIsError = payload.bool("is_error") == true,
+                    )
+                    base.copy(
+                        status = if (formattedResult.isError) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED,
+                        progressPercent = 100,
+                        context = base.context?.takeIf { it.isNotBlank() } ?: formattedArgs.contextPreview,
+                        argsPreview = base.argsPreview.ifBlank { formattedArgs.argsPreview },
+                        durationSeconds = payload["duration_s"]?.let { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() },
+                        resultSummary = formattedResult.summary ?: base.resultSummary,
+                        outputText = formattedResult.outputText ?: base.outputText,
+                        inlineDiff = payload.str("inline_diff") ?: base.inlineDiff,
+                    )
+                }
                 "tool.output_risk" -> base.copy(
                     riskRedacted = payload.bool("redacted") ?: true,
                 )
@@ -1229,29 +1279,129 @@ class RealHermesClient(
         )
     }
 
+    private data class RawToolCallMeta(
+        val name: String?,
+        val argsElement: JsonElement?,
+    )
+
+    private data class TranscriptEnrichmentMaps(
+        val rawToolMetaByCallId: Map<String, ArrayDeque<RawToolCallMeta>>,
+        val rawToolContentByCallId: Map<String, ArrayDeque<String>>,
+        val rawToolContentByName: Map<String, ArrayDeque<String>>,
+        val rawInlineDiffByCallId: Map<String, ArrayDeque<String>>,
+    )
+
     private fun hydrateSnapshotMessages(sessionId: String, res: JsonObject) {
         val omitted = res.bool("messages_omitted") ?: false
         if (omitted && _messagesBySession.value[sessionId].orEmpty().isNotEmpty()) {
             return
         }
-        val rows = (res["display_messages"] as? JsonArray) ?: (res["messages"] as? JsonArray) ?: return
-        val parsed = parseTranscriptMessages(sessionId, rows)
+        val displayRows = res["display_messages"] as? JsonArray
+        val rawRows = res["messages"] as? JsonArray
+        val rows = displayRows ?: rawRows ?: return
+        val enrichment = buildTranscriptEnrichment(rawRows ?: displayRows)
+        val parsed = parseTranscriptMessages(sessionId, rows, enrichment)
         if (!omitted || parsed.isNotEmpty()) {
             _messagesBySession.update { map -> map + (sessionId to parsed) }
         }
     }
 
-    private fun parseTranscriptMessages(sessionId: String, rows: JsonArray): List<ChatMessage> {
+    private fun buildTranscriptEnrichment(rawRows: JsonArray?): TranscriptEnrichmentMaps {
+        val rawToolMetaByCallId = LinkedHashMap<String, ArrayDeque<RawToolCallMeta>>()
+        val rawToolContentByCallId = LinkedHashMap<String, ArrayDeque<String>>()
+        val rawToolContentByName = LinkedHashMap<String, ArrayDeque<String>>()
+        val rawInlineDiffByCallId = LinkedHashMap<String, ArrayDeque<String>>()
+
+        rawRows.orEmpty().forEach { elem ->
+            val obj = elem as? JsonObject ?: return@forEach
+            when (obj.str("role")) {
+                "assistant" -> {
+                    (obj["tool_calls"] as? JsonArray).orEmpty().forEach { callElem ->
+                        val callObj = callElem as? JsonObject ?: return@forEach
+                        val fnObj = callObj["function"] as? JsonObject
+                        val callId = callObj.str("id") ?: callObj.str("tool_call_id") ?: return@forEach
+                        val callName = callObj.str("name") ?: callObj.str("tool_name") ?: fnObj?.str("name")
+                        val argsEl = callObj["args"]
+                            ?: callObj["arguments"]
+                            ?: fnObj?.get("arguments")
+                            ?: callObj["input"]
+                        rawToolMetaByCallId.getOrPut(callId) { ArrayDeque() }
+                            .addLast(RawToolCallMeta(name = callName, argsElement = argsEl))
+                    }
+                }
+
+                "tool" -> {
+                    val callId = obj.str("tool_call_id")
+                    val toolName = obj.str("tool_name") ?: obj.str("name")
+                    val content = extractTranscriptText(obj)
+                    if (content.isNotBlank()) {
+                        if (!callId.isNullOrBlank()) {
+                            rawToolContentByCallId.getOrPut(callId) { ArrayDeque() }.addLast(content)
+                        }
+                        if (!toolName.isNullOrBlank()) {
+                            rawToolContentByName.getOrPut(toolName) { ArrayDeque() }.addLast(content)
+                        }
+                    }
+                    val inlineDiff = extractToolInlineDiff(obj)
+                    if (!callId.isNullOrBlank() && !inlineDiff.isNullOrBlank()) {
+                        rawInlineDiffByCallId.getOrPut(callId) { ArrayDeque() }.addLast(inlineDiff)
+                    }
+                }
+            }
+        }
+
+        return TranscriptEnrichmentMaps(
+            rawToolMetaByCallId = rawToolMetaByCallId,
+            rawToolContentByCallId = rawToolContentByCallId,
+            rawToolContentByName = rawToolContentByName,
+            rawInlineDiffByCallId = rawInlineDiffByCallId,
+        )
+    }
+
+    private fun parseTranscriptMessages(
+        sessionId: String,
+        rows: JsonArray,
+        enrichment: TranscriptEnrichmentMaps,
+    ): List<ChatMessage> {
         val result = mutableListOf<ChatMessage>()
         val pendingTools = mutableListOf<ToolCallStep>()
+        var activeAssistantIdx: Int? = null
+
+        fun appendToolStep(target: MutableList<ToolCallStep>, step: ToolCallStep) {
+            val existingIdx = if (step.toolId.isNotBlank() && !step.toolId.startsWith("tool-hist-")) {
+                target.indexOfLast { it.toolId == step.toolId }
+            } else {
+                -1
+            }
+            if (existingIdx >= 0) {
+                val prev = target[existingIdx]
+                target[existingIdx] = prev.copy(
+                    status = step.status,
+                    context = step.context?.takeIf { it.isNotBlank() } ?: prev.context,
+                    argsPreview = step.argsPreview.ifBlank { prev.argsPreview },
+                    resultSummary = step.resultSummary?.takeIf { it.isNotBlank() } ?: prev.resultSummary,
+                    outputText = step.outputText?.takeIf { it.isNotBlank() } ?: prev.outputText,
+                    inlineDiff = step.inlineDiff?.takeIf { it.isNotBlank() } ?: prev.inlineDiff,
+                )
+            } else {
+                target.add(step)
+            }
+        }
+
+        fun mergeToolsIntoList(existing: List<ToolCallStep>, additions: List<ToolCallStep>): List<ToolCallStep> {
+            val merged = existing.toMutableList()
+            additions.forEach { appendToolStep(merged, it) }
+            return merged
+        }
 
         fun flushToolsIntoTurn() {
             if (pendingTools.isEmpty()) return
-            val lastIdx = result.indexOfLast { it.role == ChatRole.ASSISTANT }
-            val lastUserIdx = result.indexOfLast { it.role == ChatRole.USER }
-            if (lastIdx > lastUserIdx && lastIdx >= 0) {
-                val existing = result[lastIdx]
-                result[lastIdx] = existing.copy(toolCalls = existing.toolCalls + pendingTools)
+            val targetIdx = activeAssistantIdx?.takeIf { idx ->
+                idx in result.indices && result[idx].role == ChatRole.ASSISTANT
+            }
+            if (targetIdx != null) {
+                val existing = result[targetIdx]
+                result[targetIdx] = existing.copy(toolCalls = mergeToolsIntoList(existing.toolCalls, pendingTools))
             } else {
                 result.add(
                     ChatMessage(
@@ -1264,6 +1414,7 @@ class RealHermesClient(
                         createdAtEpochMs = nowMs(),
                     ),
                 )
+                activeAssistantIdx = result.lastIndex
             }
             pendingTools.clear()
         }
@@ -1271,30 +1422,86 @@ class RealHermesClient(
         rows.forEachIndexed { index, elem ->
             val obj = elem as? JsonObject ?: return@forEachIndexed
             val role = obj.str("role") ?: return@forEachIndexed
-            if (role == "system" || obj.str("display_kind") == "hidden") return@forEachIndexed
+            val displayKind = obj.str("display_kind")
+            val displayMetadata = obj["display_metadata"] as? JsonObject
+            if (displayKind == "hidden" || displayMetadata?.bool("model_only") == true) {
+                return@forEachIndexed
+            }
+            if (role == "system" && displayKind !in MACHINE_NOTICE_DISPLAY_KINDS) {
+                return@forEachIndexed
+            }
+
             val tsSeconds = obj.double("timestamp")
             val createdMs = tsSeconds?.let { (it * 1_000.0).toLong() } ?: 0L
 
-            when (role) {
-                "tool" -> {
-                    val toolId = obj.str("tool_call_id") ?: "tool-$index"
-                    val name = obj.str("name") ?: "tool"
-                    val argsText = (obj["args"] as? JsonObject)?.toString().orEmpty()
-                    val summary = extractTranscriptText(obj)
-                    pendingTools.add(
-                        ToolCallStep(
-                            toolId = toolId,
-                            name = name,
-                            status = ToolCallStatus.COMPLETED,
-                            context = obj.str("context"),
-                            argsPreview = argsText,
-                            resultSummary = summary.takeIf { it.isNotBlank() },
+            if (displayKind in MACHINE_NOTICE_DISPLAY_KINDS) {
+                flushToolsIntoTurn()
+                activeAssistantIdx = null
+                val noticeText = formatMachineNoticeText(displayKind, obj, displayMetadata)
+                if (noticeText.isNotBlank()) {
+                    val rowId = obj.long("row_id")
+                    result.add(
+                        ChatMessage(
+                            id = rowId?.let { "row-$it" } ?: "hist-sys-$index",
+                            sessionId = sessionId,
+                            role = ChatRole.SYSTEM,
+                            content = noticeText,
+                            status = MessageStatus.COMPLETE,
+                            createdAtEpochMs = createdMs,
                         ),
                     )
+                }
+                return@forEachIndexed
+            }
+
+            when (role) {
+                "tool" -> {
+                    val explicitCallId = obj.str("tool_call_id")?.takeIf { it.isNotBlank() }
+                    val toolId = explicitCallId ?: "tool-hist-$index"
+                    val rawMeta = explicitCallId?.let { enrichment.rawToolMetaByCallId[it]?.removeFirstOrNull() }
+                    val name = obj.str("name") ?: obj.str("tool_name") ?: rawMeta?.name ?: "tool"
+                    val argsEl = obj["args"]?.takeUnless { it is JsonObject && it.isEmpty() } ?: rawMeta?.argsElement
+                    val formattedArgs = ToolPayloadFormatter.formatArgs(
+                        toolName = name,
+                        argsElement = argsEl,
+                        fallbackContext = obj.str("context"),
+                    )
+                    val rawContent = explicitCallId?.let { enrichment.rawToolContentByCallId[it]?.removeFirstOrNull() }
+                        ?: enrichment.rawToolContentByName[name]?.removeFirstOrNull()
+                    val resolvedContent = extractTranscriptText(obj).ifBlank { rawContent.orEmpty() }
+                    val formattedResult = ToolPayloadFormatter.formatResult(
+                        toolName = name,
+                        resultElement = null,
+                        rawContentText = resolvedContent,
+                    )
+                    val inlineDiff = extractToolInlineDiff(obj)
+                        ?: explicitCallId?.let { enrichment.rawInlineDiffByCallId[it]?.removeFirstOrNull() }
+                    val step = ToolCallStep(
+                        toolId = toolId,
+                        name = name,
+                        status = if (formattedResult.isError) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED,
+                        context = formattedArgs.contextPreview,
+                        argsPreview = formattedArgs.argsPreview,
+                        resultSummary = formattedResult.summary,
+                        outputText = formattedResult.outputText,
+                        inlineDiff = inlineDiff,
+                    )
+                    val targetIdx = activeAssistantIdx?.takeIf { idx ->
+                        idx in result.indices && result[idx].role == ChatRole.ASSISTANT
+                    }
+                    if (targetIdx != null) {
+                        val existing = result[targetIdx]
+                        result[targetIdx] = existing.copy(
+                            toolCalls = mergeToolsIntoList(existing.toolCalls, listOf(step)),
+                        )
+                    } else {
+                        appendToolStep(pendingTools, step)
+                    }
                 }
 
                 "user" -> {
                     flushToolsIntoTurn()
+                    activeAssistantIdx = null
                     val text = extractTranscriptText(obj)
                     if (text.isNotBlank()) {
                         val rowId = obj.long("row_id")
@@ -1316,28 +1523,103 @@ class RealHermesClient(
                     val reasoning = obj.str("reasoning")
                         ?: obj.str("reasoning_content")
                         .orEmpty()
-                    if (text.isBlank() && reasoning.isBlank() && pendingTools.isEmpty()) {
+                    val storedToolSteps = extractStoredAssistantToolSteps(obj)
+                    val turnAdditions = mergeToolsIntoList(pendingTools, storedToolSteps)
+                    pendingTools.clear()
+
+                    if (text.isBlank() && reasoning.isBlank() && turnAdditions.isEmpty()) {
                         return@forEachIndexed
                     }
-                    val rowId = obj.long("row_id")
-                    result.add(
-                        ChatMessage(
-                            id = rowId?.let { "row-$it" } ?: "hist-a-$index",
-                            sessionId = sessionId,
-                            role = ChatRole.ASSISTANT,
-                            content = text,
-                            reasoningText = reasoning,
-                            toolCalls = pendingTools.toList(),
-                            status = MessageStatus.COMPLETE,
-                            createdAtEpochMs = createdMs,
-                        ),
-                    )
-                    pendingTools.clear()
+
+                    val existingIdx = activeAssistantIdx?.takeIf { idx ->
+                        idx in result.indices && result[idx].role == ChatRole.ASSISTANT
+                    }
+                    if (existingIdx != null) {
+                        val existing = result[existingIdx]
+                        result[existingIdx] = existing.copy(
+                            content = mergeDistinctSections(existing.content, text),
+                            reasoningText = mergeDistinctSections(existing.reasoningText, reasoning),
+                            toolCalls = mergeToolsIntoList(existing.toolCalls, turnAdditions),
+                            createdAtEpochMs = when {
+                                existing.createdAtEpochMs > 0L -> existing.createdAtEpochMs
+                                else -> createdMs
+                            },
+                        )
+                    } else {
+                        val rowId = obj.long("row_id")
+                        result.add(
+                            ChatMessage(
+                                id = rowId?.let { "row-$it" } ?: "hist-a-$index",
+                                sessionId = sessionId,
+                                role = ChatRole.ASSISTANT,
+                                content = text,
+                                reasoningText = reasoning,
+                                toolCalls = turnAdditions,
+                                status = MessageStatus.COMPLETE,
+                                createdAtEpochMs = createdMs,
+                            ),
+                        )
+                        activeAssistantIdx = result.lastIndex
+                    }
                 }
             }
         }
         flushToolsIntoTurn()
         return result
+    }
+
+    private fun extractStoredAssistantToolSteps(obj: JsonObject): List<ToolCallStep> {
+        val rawCalls = obj["tool_calls"] as? JsonArray ?: return emptyList()
+        return rawCalls.mapIndexedNotNull { idx, callElem ->
+            val callObj = callElem as? JsonObject ?: return@mapIndexedNotNull null
+            val fnObj = callObj["function"] as? JsonObject
+            val callId = callObj.str("id") ?: callObj.str("tool_call_id") ?: "tool-call-$idx"
+            val name = callObj.str("name") ?: callObj.str("tool_name") ?: fnObj?.str("name") ?: "tool"
+            val argsEl = callObj["args"]
+                ?: callObj["arguments"]
+                ?: fnObj?.get("arguments")
+                ?: callObj["input"]
+            val formattedArgs = ToolPayloadFormatter.formatArgs(toolName = name, argsElement = argsEl)
+            ToolCallStep(
+                toolId = callId,
+                name = name,
+                status = ToolCallStatus.COMPLETED,
+                context = formattedArgs.contextPreview,
+                argsPreview = formattedArgs.argsPreview,
+            )
+        }
+    }
+
+    private fun extractToolInlineDiff(obj: JsonObject): String? {
+        val displayMeta = obj["display_metadata"] as? JsonObject ?: return null
+        val toolResultMeta = displayMeta["tool_result_metadata"] as? JsonObject ?: return null
+        return toolResultMeta.str("inline_diff")?.takeIf { it.isNotBlank() }
+    }
+
+    private fun formatMachineNoticeText(
+        displayKind: String?,
+        obj: JsonObject,
+        displayMetadata: JsonObject?,
+    ): String {
+        val explicitDisplayText = displayMetadata?.str("display_text")?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitDisplayText != null) return explicitDisplayText
+        return when (displayKind) {
+            "model_switch" -> "Model switched"
+            "personality_switch" -> "Personality switched"
+            "auto_continue" -> "Resumed interrupted turn"
+            else -> extractTranscriptText(obj)
+        }
+    }
+
+    private fun mergeDistinctSections(existing: String, incoming: String): String {
+        val left = existing.trim()
+        val right = incoming.trim()
+        return when {
+            left.isEmpty() -> incoming
+            right.isEmpty() -> existing
+            left == right || left.endsWith(right) -> existing
+            else -> "$left\n\n$right"
+        }
     }
 
     private fun extractTranscriptText(obj: JsonObject): String {
@@ -1356,7 +1638,7 @@ class RealHermesClient(
                     }
                 }
             }
-            else -> ""
+            is JsonObject -> contentElem.toString()
         }
     }
 
@@ -1386,11 +1668,20 @@ class RealHermesClient(
             }
             ?.turnId
 
+    private fun latestPendingTurnId(sessionId: String): String? =
+        _messagesBySession.value[sessionId]
+            ?.lastOrNull {
+                it.role == ChatRole.ASSISTANT &&
+                    it.status == MessageStatus.STREAMING &&
+                    it.turnId?.startsWith("turn-pending-") == true
+            }
+            ?.turnId
+
     private fun rebindPendingTurnIfNeeded(sessionId: String, realTurnId: String) {
-        val pendingTurnId = latestEmptyPendingTurnId(sessionId) ?: return
+        val pendingTurnId = latestPendingTurnId(sessionId) ?: return
         if (pendingTurnId == realTurnId) return
-        turnAccumulators.remove(pendingTurnId)
-        turnAccumulators.putIfAbsent(realTurnId, TurnSegmentAccumulator(realTurnId))
+        val existingAcc = turnAccumulators.remove(pendingTurnId)
+        turnAccumulators.putIfAbsent(realTurnId, existingAcc ?: TurnSegmentAccumulator(realTurnId))
         _messagesBySession.update { map ->
             val list = map[sessionId].orEmpty().map { msg ->
                 if (msg.turnId == pendingTurnId && msg.role == ChatRole.ASSISTANT) {
@@ -1492,5 +1783,15 @@ class RealHermesClient(
         private const val MAX_TERMINAL_BUFFER_CHARS = 64_000
         private val INBOX_TIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("MM-dd HH:mm")
+        private val MACHINE_NOTICE_DISPLAY_KINDS = setOf(
+            "model_switch",
+            "personality_switch",
+            "auto_continue",
+            "failed_turn",
+            "content_refused",
+            "async_delegation_complete",
+            "process_complete",
+            "plugin_card",
+        )
     }
 }

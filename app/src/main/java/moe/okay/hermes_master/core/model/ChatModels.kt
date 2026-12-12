@@ -49,6 +49,7 @@ data class ToolCallStep(
     val progressMessage: String? = null,
     val durationSeconds: Double? = null,
     val resultSummary: String? = null,
+    val outputText: String? = null,
     val inlineDiff: String? = null,
     val riskRedacted: Boolean = false,
 )

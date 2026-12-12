@@ -736,4 +736,225 @@ class RealHermesProtocolIntegrationTest {
 
         client.disconnect()
     }
+
+    @Test
+    fun realHermesClient_foldsMultiStepHistoryAndCrossEnrichesTerminalOutput(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        val resumePayload = """
+            {
+              "session_id": "s-multi",
+              "stored_session_id": "s-multi",
+              "display_messages": [
+                {"role": "user", "text": "check host services", "row_id": 1, "timestamp": 1765500000.0},
+                {"role": "assistant", "text": "", "reasoning": "Step 1: check systemd units", "row_id": 2, "timestamp": 1765500001.0},
+                {"role": "tool", "name": "terminal", "tool_call_id": "call-1", "context": "systemctl list-units --state=running"},
+                {"role": "assistant", "text": "", "reasoning": "Step 2: check sing-box config", "row_id": 4, "timestamp": 1765500003.0},
+                {"role": "tool", "name": "terminal", "tool_call_id": "call-2", "context": "pgrep -af sing-box"},
+                {"role": "assistant", "text": "Only sing-box and ssh are running.", "reasoning": "Ready to summarize", "row_id": 6, "timestamp": 1765500005.0}
+              ],
+              "messages": [
+                {"role": "user", "content": "check host services"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\":\"systemctl list-units --state=running\"}"}}]},
+                {"role": "tool", "tool_call_id": "call-1", "tool_name": "terminal", "content": "{\"output\":\"sing-box.service active running\\nssh.service active running\",\"exit_code\":0}"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "call-2", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\":\"pgrep -af sing-box\"}"}}]},
+                {"role": "tool", "tool_call_id": "call-2", "tool_name": "terminal", "content": "{\"output\":\"412 /usr/bin/sing-box run\",\"exit_code\":0}"},
+                {"role": "assistant", "content": "Only sing-box and ssh are running."}
+              ],
+              "message_count": 6,
+              "running": false,
+              "authority_epoch": 1,
+              "replay_epoch": "ep-multi",
+              "last_sequence": 6,
+              "subscription_id": "sub-multi",
+              "revision": 1,
+              "execution_generation": 1,
+              "pending": [],
+              "prompts": [],
+              "info": {"title": "Host Services", "source": "gui"}
+            }
+        """.trimIndent().replace("\n", "")
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-multi","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-multi","title":"Host Services"}],"scope":"stored"}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":$resumePayload}""",
+                                )
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-multi-step",
+            name = "Multi Step Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            val messages = client.messagesBySession.first { (it["s-multi"]?.size ?: 0) >= 2 }["s-multi"].orEmpty()
+
+            assertEquals(2, messages.size)
+            assertEquals(ChatRole.USER, messages[0].role)
+            assertEquals("check host services", messages[0].content)
+
+            val assistant = messages[1]
+            assertEquals(ChatRole.ASSISTANT, assistant.role)
+            assertEquals("Only sing-box and ssh are running.", assistant.content)
+            assertTrue(assistant.reasoningText.contains("Step 1: check systemd units"))
+            assertTrue(assistant.reasoningText.contains("Step 2: check sing-box config"))
+            assertTrue(assistant.reasoningText.contains("Ready to summarize"))
+            assertEquals(2, assistant.toolCalls.size)
+
+            val call1 = assistant.toolCalls[0]
+            assertEquals("call-1", call1.toolId)
+            assertEquals("systemctl list-units --state=running", call1.context)
+            assertEquals("$ systemctl list-units --state=running", call1.argsPreview)
+            assertTrue(call1.outputText.orEmpty().contains("sing-box.service active running"))
+
+            val call2 = assistant.toolCalls[1]
+            assertEquals("call-2", call2.toolId)
+            assertEquals("$ pgrep -af sing-box", call2.argsPreview)
+            assertTrue(call2.outputText.orEmpty().contains("412 /usr/bin/sing-box run"))
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realHermesClient_rebindsPendingTurnAfterReasoningAndToolsAndFormatsObjectPayloads(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-rebind","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-rebind","title":"Rebind Test"}],"scope":"stored"}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-rebind","stored_session_id":"s-rebind","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-rebind","last_sequence":0,"subscription_id":"sub-rebind","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"Rebind Test"}}}""",
+                                )
+                                "prompt.submit" -> {
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"status":"started","execution_generation":2}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-rebind","seq":1,"replay_epoch":"ep-rebind","payload":{}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"reasoning.available","session_id":"s-rebind","seq":2,"replay_epoch":"ep-rebind","payload":{"text":"Inspecting host..."}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"tool.start","session_id":"s-rebind","seq":3,"replay_epoch":"ep-rebind","payload":{"tool_id":"call_live_1","name":"terminal","args":{"command":"uname -a"}}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"tool.complete","session_id":"s-rebind","seq":4,"replay_epoch":"ep-rebind","payload":{"tool_id":"call_live_1","name":"terminal","args":{"command":"uname -a"},"result":{"output":"Linux hermes 6.8","exit_code":0}}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-rebind","seq":5,"replay_epoch":"ep-rebind","payload":{"turn_id":"turn-late-id","segment":0,"offset":0,"text":"Host is Linux."}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s-rebind","seq":6,"replay_epoch":"ep-rebind","payload":{"turn_id":"turn-late-id","text":"Host is Linux.","status":"complete"}}}""")
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-rebind",
+            name = "Rebind Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-rebind" }
+
+            client.sendPrompt("s-rebind", "check kernel").getOrThrow()
+            val msgs = client.messagesBySession.first { map ->
+                val list = map["s-rebind"].orEmpty()
+                list.size == 2 && list.last().status == MessageStatus.COMPLETE
+            }["s-rebind"].orEmpty()
+
+            assertEquals(2, msgs.size)
+            val assistant = msgs[1]
+            assertEquals(ChatRole.ASSISTANT, assistant.role)
+            assertEquals("turn-late-id", assistant.turnId)
+            assertEquals("Inspecting host...", assistant.reasoningText)
+            assertEquals("Host is Linux.", assistant.content)
+            assertEquals(1, assistant.toolCalls.size)
+
+            val tool = assistant.toolCalls[0]
+            assertEquals("call_live_1", tool.toolId)
+            assertEquals("uname -a", tool.context)
+            assertEquals("$ uname -a", tool.argsPreview)
+            assertEquals("Linux hermes 6.8", tool.outputText)
+            assertEquals("exit 0 · Linux hermes 6.8", tool.resultSummary)
+        }
+
+        client.disconnect()
+    }
 }

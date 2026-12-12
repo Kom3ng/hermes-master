@@ -123,7 +123,9 @@
     <string name="chat_tool_status_failed">已失败</string>
     <string name="chat_tool_redacted">敏感字段已脱敏</string>
     <string name="chat_tool_args_label">调用参数</string>
+    <string name="chat_tool_output_label">执行输出</string>
     <string name="chat_tool_diff_label">变更 Diff 预览</string>
+    <string name="chat_tool_no_details">该工具调用未记录可展示的参数或输出。</string>
     <string name="chat_code_copy">复制</string>
     <string name="chat_code_copied">已复制</string>
     <string name="chat_code_default_lang">代码</string>

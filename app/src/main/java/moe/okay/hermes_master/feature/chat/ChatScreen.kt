@@ -55,6 +55,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -870,8 +871,10 @@ private fun ChatMessageBubble(message: ChatMessage) {
                     )
                 }
 
-                message.toolCalls.forEach { step ->
-                    ToolCallStepCard(step = step)
+                message.toolCalls.forEachIndexed { index, step ->
+                    key("${message.id}:${step.toolId}:$index") {
+                        ToolCallStepCard(step = step)
+                    }
                 }
 
                 if (message.content.isNotBlank()) {
