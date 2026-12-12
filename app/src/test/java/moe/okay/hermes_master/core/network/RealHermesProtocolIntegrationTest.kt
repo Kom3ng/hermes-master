@@ -11,23 +11,30 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayAuthMode
 import moe.okay.hermes_master.core.model.GatewayCloseCodes
 import moe.okay.hermes_master.core.model.GatewayErrorCodes
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.GatewayNodeSecret
+import moe.okay.hermes_master.core.model.MessageStatus
 import moe.okay.hermes_master.core.model.NodeKind
+import moe.okay.hermes_master.core.model.ToolCallStatus
+import moe.okay.hermes_master.core.storage.InMemoryCredentialVault
+import moe.okay.hermes_master.data.hermes.RealHermesClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -308,5 +315,425 @@ class RealHermesProtocolIntegrationTest {
 
         assertEquals(0, server.requestCount)
         wsClient.disconnect()
+    }
+
+    @Test
+    fun clientHelloArrayReplay_acceptedWithoutClassCastException(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val restClient = HermesRestClient(okHttp)
+        val streamAssembler = HermesStreamAssembler()
+        streamAssembler.installReplayHold("sess-1")
+        streamAssembler.updateSessionWatermark("sess-1", 1L, "ep-1")
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-1","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> {
+                                    val clientKind = json["params"]?.jsonObject
+                                        ?.get("capabilities")?.jsonObject
+                                        ?.get("client")?.jsonObject
+                                        ?.get("kind")?.jsonPrimitive?.content
+                                    assertEquals("mobile", clientKind)
+                                    webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"skin_etag":"","per_session_replay":[{"session_id":"sess-1","events":[{"type":"message.delta","session_id":"sess-1","seq":2,"replay_epoch":"ep-1","payload":{"turn_id":"t1","text":"hi"}}],"latest_seq":2,"last_sequence":1,"epoch":"ep-1","replay_epoch":"ep-1","truncated":false,"snapshot_required":false,"count":1}],"open_requests":[]}}""",
+                                    )
+                                }
+                                "runtime.describe" -> {
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""")
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val wsClient = HermesWebSocketClient(
+            okHttpClient = okHttp,
+            restClient = restClient,
+            scope = clientScope,
+            streamAssembler = streamAssembler,
+        )
+        val node = GatewayNodeConfig(
+            id = "test-array-replay",
+            name = "Canonical Replay Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            wsClient.connect(node = node, secretProvider = { null })
+            val ready = wsClient.connectionState.first { it is ConnectionState.Ready } as ConnectionState.Ready
+            assertTrue(ready.sessionAuthority)
+            assertFalse(streamAssembler.isReplayHeld("sess-1"))
+            assertEquals(2L, streamAssembler.getLastSeenSeq("sess-1"))
+        }
+
+        wsClient.disconnect()
+    }
+
+    @Test
+    fun realHermesClient_hydratesHistorySubmitsWithoutSurfaceAndStreamsUsage(): Unit = runBlocking {
+        val observedSubmitParams = CompletableDeferred<kotlinx.serialization.json.JsonObject>()
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-live","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> {
+                                    val scope = params["scope"]?.jsonPrimitive?.content
+                                    val sessionsJson = if (scope == "stored") {
+                                        """[{"session_id":"s-1","title":"Advent of Code","model":"gpt-5","preview":"hi"}]"""
+                                    } else {
+                                        """[]"""
+                                    }
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":$sessionsJson,"scope":"${scope ?: "live"}"}}""")
+                                }
+                                "inbox.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"items":[{"session_id":"cron-1","job_id":"j1","job_name":"Daily Digest","delivered_at":1765500000.0,"preview":"ok","unread":true,"running":false}],"unread_count":1}}""",
+                                )
+                                "commands.catalog" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"categories":[{"name":"Session","pairs":[["/new","Start fresh session"],["/model","Switch active model"]]}],"pairs":[["/help","Show help"]],"plugin_commands":{"demo":"Run demo"},"skills":{"git-review":{}}}}""",
+                                )
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-1","stored_session_id":"s-1","display_messages":[{"role":"user","text":"prev question","row_id":1,"timestamp":1765500000.0},{"role":"tool","name":"terminal","tool_call_id":"tc-1","context":"ls -la","content":"total 8"},{"role":"assistant","text":"prev answer","reasoning":"checked dir","row_id":2,"timestamp":1765500005.0}],"message_count":3,"running":false,"authority_epoch":1,"replay_epoch":"ep-s1","last_sequence":10,"subscription_id":"sub-1","revision":1,"execution_generation":2,"pending":[],"prompts":[],"info":{"title":"Advent of Code","model":"gpt-5","provider":"openai","source":"gui"}}}""",
+                                )
+                                "prompt.submit" -> {
+                                    observedSubmitParams.complete(params)
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"status":"started","execution_generation":3}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-1","seq":11,"replay_epoch":"ep-s1","payload":{}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"reasoning.available","session_id":"s-1","seq":12,"replay_epoch":"ep-s1","payload":{"turn_id":"turn-real-1","text":"Thinking..."}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-1","seq":13,"replay_epoch":"ep-s1","payload":{"turn_id":"turn-real-1","segment":0,"offset":0,"text":"Hello live!"}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s-1","seq":14,"replay_epoch":"ep-s1","payload":{"turn_id":"turn-real-1","text":"Hello live!","status":"complete","usage":{"input":12,"output":5,"reasoning":3,"cache_read":4}}}}""")
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-real-client",
+            name = "Local Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            val hydrated = client.messagesBySession.first { (it["s-1"]?.size ?: 0) >= 2 }["s-1"].orEmpty()
+            assertEquals("prev question", hydrated[0].content)
+            assertEquals("prev answer", hydrated[1].content)
+            assertEquals("checked dir", hydrated[1].reasoningText)
+            assertEquals(1, hydrated[1].toolCalls.size)
+            assertEquals("terminal", hydrated[1].toolCalls[0].name)
+
+            val cmds = client.slashCommands.first { it.isNotEmpty() }
+            assertTrue(cmds.any { it.name == "/new" && it.category == "Session" })
+            assertTrue(cmds.any { it.name == "/demo" && it.kind == "plugin" })
+
+            val inbox = client.inboxItems.first { it.isNotEmpty() }
+            assertFalse(inbox[0].deliveredAt.contains(".0"))
+
+            client.sendPrompt("s-1", "hi live").getOrThrow()
+            val sentParams = observedSubmitParams.await()
+            assertNull(sentParams["surface"])
+            assertEquals("s-1", sentParams["session_id"]?.jsonPrimitive?.content)
+
+            val afterComplete = client.messagesBySession.first { map ->
+                val list = map["s-1"].orEmpty()
+                list.size == 4 && list.last().status == MessageStatus.COMPLETE && list.last().content == "Hello live!"
+            }["s-1"].orEmpty()
+            val assistantMsg = afterComplete.last()
+            assertEquals(ChatRole.ASSISTANT, assistantMsg.role)
+            assertEquals("Thinking...", assistantMsg.reasoningText)
+            assertEquals(12, assistantMsg.usage?.inputTokens)
+            assertEquals(5, assistantMsg.usage?.outputTokens)
+            assertEquals(3, assistantMsg.usage?.reasoningTokens)
+            assertEquals(4, assistantMsg.usage?.cachedInputTokens)
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realHermesClient_promptSubmitErrorMarksUserBubbleErrorAndResetsActiveFlag(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-err","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-err","title":"Err Test"}],"scope":"stored"}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-err","stored_session_id":"s-err","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-err","last_sequence":0,"subscription_id":"sub-err","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"Err Test"}}}""",
+                                )
+                                "prompt.submit" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","error":{"code":4001,"message":"invalid_params"}}""",
+                                )
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-err-client",
+            name = "Err Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-err" }
+
+            val submitResult = client.sendPrompt("s-err", "fail me")
+            assertTrue(submitResult.isFailure)
+            val messages = client.messagesBySession.value["s-err"].orEmpty()
+            assertEquals(1, messages.size)
+            assertEquals(MessageStatus.ERROR, messages[0].status)
+            assertEquals("invalid_params", messages[0].errorMessage)
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun restClient_parsesTopLevelArraysAndMintsHostTerminalWithEmptyBody(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val restClient = HermesRestClient(okHttp)
+        val node = GatewayNodeConfig(
+            id = "test-rest-arrays",
+            name = "REST Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.BEARER_TOKEN,
+        )
+        val secret = GatewayNodeSecret(nodeId = node.id, bearerToken = "tok-rest")
+
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""[{"id":"cron-1","name":"Advent Reminder","schedule":{"display":"Every day at 09:00"},"enabled":true,"state":"idle","last_status":"ok"}]""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""[{"name":"rust-debug","description":"Debug Rust targets","category":"dev","enabled":true,"locked":false,"provenance":"bundled"}]""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"active":"hindsight","builtin_files":{"memory":2048,"user":512}}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"content":"# Soul"}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"ticket":"pty-ticket-1","ttl_seconds":30}""")
+                .build(),
+        )
+
+        val jobsRes = restClient.listCronJobs(node, secret, "default") as RestResult.Success
+        assertEquals(1, jobsRes.value.size)
+        assertEquals("Advent Reminder", jobsRes.value[0].name)
+        assertEquals("Every day at 09:00", jobsRes.value[0].schedule)
+        assertFalse(jobsRes.value[0].paused)
+
+        val skillsRes = restClient.listSkills(node, secret, "default") as RestResult.Success
+        assertEquals(1, skillsRes.value.size)
+        assertEquals("rust-debug", skillsRes.value[0].name)
+        assertEquals("bundled", skillsRes.value[0].source)
+
+        val memoryRes = restClient.fetchMemoryOverview(node, secret, "default") as RestResult.Success
+        assertEquals("hindsight", memoryRes.value.provider)
+        assertEquals(3, memoryRes.value.documents.size)
+        assertTrue(memoryRes.value.documents[0].content.contains("2048 bytes"))
+
+        val ticketRes = restClient.mintHostTerminalTicket(node, secret)
+        assertEquals(HostTerminalTicketResult.Ticket("pty-ticket-1"), ticketRes)
+
+        repeat(4) { server.takeRequest() }
+        val ticketReq = server.takeRequest()
+        assertEquals("/api/webapp/socket-ticket", ticketReq.url.encodedPath)
+        assertEquals("host-terminal", ticketReq.url.queryParameter("socket"))
+        assertEquals(0L, ticketReq.bodySize)
+    }
+
+    @Test
+    fun realHermesClient_mergesToolGeneratingIntoToolStartWithoutDuplicateCard(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-tool","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-tool","title":"Tool Test"}],"scope":"stored"}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-tool","stored_session_id":"s-tool","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-tool","last_sequence":0,"subscription_id":"sub-tool","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"Tool Test"}}}""",
+                                )
+                                "prompt.submit" -> {
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"status":"started","execution_generation":2}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-tool","seq":1,"replay_epoch":"ep-tool","payload":{"turn_id":"t-tool"}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"tool.generating","session_id":"s-tool","seq":2,"replay_epoch":"ep-tool","payload":{"name":"terminal"}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"tool.start","session_id":"s-tool","seq":3,"replay_epoch":"ep-tool","payload":{"turn_id":"t-tool","tool_id":"call_123","name":"terminal","context":"uname -a"}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"tool.complete","session_id":"s-tool","seq":4,"replay_epoch":"ep-tool","payload":{"turn_id":"t-tool","tool_id":"call_123","name":"terminal","duration_s":0.2,"summary":"Linux"}}}""")
+                                    webSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s-tool","seq":5,"replay_epoch":"ep-tool","payload":{"turn_id":"t-tool","text":"Done","status":"complete"}}}""")
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-tool-merge",
+            name = "Tool Merge Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-tool" }
+
+            client.sendPrompt("s-tool", "run tool").getOrThrow()
+            val completedMsg = client.messagesBySession.first { map ->
+                val last = map["s-tool"]?.lastOrNull()
+                last != null && last.role == ChatRole.ASSISTANT && last.status == MessageStatus.COMPLETE
+            }["s-tool"].orEmpty().last()
+            assertEquals(1, completedMsg.toolCalls.size)
+            assertEquals("call_123", completedMsg.toolCalls[0].toolId)
+            assertEquals(ToolCallStatus.COMPLETED, completedMsg.toolCalls[0].status)
+        }
+
+        client.disconnect()
     }
 }

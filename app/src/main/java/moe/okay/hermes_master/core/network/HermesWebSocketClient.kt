@@ -531,7 +531,14 @@ class HermesWebSocketClient(
         val helloSucceeded = if (resumedHandshake) {
             try {
                 val helloParams = buildJsonObject {
-                    putJsonObject("capabilities") { put("server_requests", true) }
+                    putJsonObject("capabilities") {
+                        put("server_requests", true)
+                        putJsonObject("client") {
+                            put("name", "hermes-master")
+                            put("version", "0.1.0")
+                            put("kind", "mobile")
+                        }
+                    }
                     if (!replayEpoch.isNullOrBlank()) put("replay_epoch", replayEpoch)
                     putJsonObject("watermarks") {
                         streamAssembler.watermarkSnapshot().forEach { (sid, seq) -> put(sid, seq) }
@@ -547,7 +554,7 @@ class HermesWebSocketClient(
                 ) as? JsonObject
 
                 helloResult?.let { res ->
-                    processPerSessionReplay(res["per_session_replay"] as? JsonObject)
+                    processPerSessionReplay(res["per_session_replay"])
                     onReplayOpenRequests(null, res["open_requests"] as? JsonArray)
                 }
                 true
@@ -569,7 +576,7 @@ class HermesWebSocketClient(
                     putJsonObject("client") {
                         put("name", "hermes-master")
                         put("version", "0.1.0")
-                        put("kind", "android")
+                        put("kind", "mobile")
                     }
                 },
                 timeoutMs = HermesReconnectPolicy.REPLAY_REQUEST_TIMEOUT_MS,
@@ -622,19 +629,41 @@ class HermesWebSocketClient(
             .forEach { _events.tryEmit(it) }
     }
 
-    private fun processPerSessionReplay(perSessionReplay: JsonObject?) {
-        if (perSessionReplay == null) return
-        perSessionReplay.forEach { (sid, value) ->
-            val obj = value as? JsonObject ?: return@forEach
-            val snapshotRequired = (obj["snapshot_required"] as? JsonPrimitive)?.booleanOrNull ?: false
-            val epoch = (obj["replay_epoch"] as? JsonPrimitive)?.contentOrNull
-            val events = (obj["events"] as? JsonArray).orEmpty().mapNotNull { elem ->
-                parseEmbeddedEvent(elem, sid, epoch)
+    private fun processPerSessionReplay(perSessionReplay: JsonElement?) {
+        when (perSessionReplay) {
+            null -> return
+            is JsonArray -> {
+                perSessionReplay.forEach { elem ->
+                    val obj = elem as? JsonObject ?: return@forEach
+                    val sid = (obj["session_id"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    applySingleSessionReplaySnapshot(sid, obj)
+                }
             }
-            onReplayOpenRequests(sid, obj["open_requests"] as? JsonArray)
-            streamAssembler.releaseReplayHold(sid, events, snapshotRequired, epoch)
-                .forEach { _events.tryEmit(it) }
+            is JsonObject -> {
+                perSessionReplay.forEach { (sid, value) ->
+                    val obj = value as? JsonObject ?: return@forEach
+                    applySingleSessionReplaySnapshot(sid, obj)
+                }
+            }
+            else -> return
         }
+    }
+
+    private fun applySingleSessionReplaySnapshot(sid: String, obj: JsonObject) {
+        val error = (obj["error"] as? JsonPrimitive)?.contentOrNull
+        if (error == "not_found") {
+            streamAssembler.clearSession(sid)
+            return
+        }
+        val snapshotRequired = error != null ||
+            ((obj["snapshot_required"] as? JsonPrimitive)?.booleanOrNull ?: false)
+        val epoch = (obj["replay_epoch"] as? JsonPrimitive)?.contentOrNull
+        val events = (obj["events"] as? JsonArray).orEmpty().mapNotNull { elem ->
+            parseEmbeddedEvent(elem, sid, epoch)
+        }
+        onReplayOpenRequests(sid, obj["open_requests"] as? JsonArray)
+        streamAssembler.releaseReplayHold(sid, events, snapshotRequired, epoch)
+            .forEach { _events.tryEmit(it) }
     }
 
     private fun parseEmbeddedEvent(

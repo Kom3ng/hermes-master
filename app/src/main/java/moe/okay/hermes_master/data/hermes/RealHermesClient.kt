@@ -1,5 +1,8 @@
 package moe.okay.hermes_master.data.hermes
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -14,11 +17,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -134,6 +139,7 @@ class RealHermesClient(
     override val slashCommands: StateFlow<List<SlashCommandItem>> = _slashCommands.asStateFlow()
 
     private val turnAccumulators = ConcurrentHashMap<String, TurnSegmentAccumulator>()
+    private val subscribedSessions = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var currentNode: GatewayNodeConfig? = null
@@ -169,6 +175,7 @@ class RealHermesClient(
         _activeSessionId.value = null
         _messagesBySession.value = emptyMap()
         turnAccumulators.clear()
+        subscribedSessions.clear()
         approvalStateMachine.clearAll()
 
         wsClient.connect(
@@ -179,10 +186,28 @@ class RealHermesClient(
 
         scopedScope?.launch {
             wsClient.connectionState.collect { state ->
-                if (state is ConnectionState.Ready) {
-                    refreshSessions()
-                    refreshInbox()
-                    refreshCommandsCatalog()
+                when (state) {
+                    is ConnectionState.Ready -> {
+                        val sessionsResult = refreshSessions()
+                        refreshInbox()
+                        refreshCommandsCatalog()
+                        val targetSessionId = _activeSessionId.value
+                            ?: sessionsResult.getOrNull()?.firstOrNull()?.sessionId
+                        if (!targetSessionId.isNullOrBlank()) {
+                            openSession(targetSessionId)
+                        }
+                    }
+
+                    is ConnectionState.Connecting,
+                    is ConnectionState.Reconnecting,
+                    is ConnectionState.Disconnected,
+                    is ConnectionState.AuthRequired,
+                    is ConnectionState.Idle,
+                    -> subscribedSessions.clear()
+
+                    is ConnectionState.Handshaking,
+                    is ConnectionState.StallProbing,
+                    -> Unit
                 }
             }
         }
@@ -191,36 +216,65 @@ class RealHermesClient(
     override suspend fun disconnect() {
         scopedScope?.cancel("Disconnected")
         scopedScope = null
+        subscribedSessions.clear()
         hostTerminalClient.disconnect()
         wsClient.disconnect()
         currentNode = null
     }
 
     override suspend fun refreshSessions(): Result<List<SessionSummary>> = runCatching {
-        val result = wsClient.callRpc(
-            method = "session.list",
-            params = buildJsonObject {
-                put("profile", currentProfile)
-                put("limit", 50)
-            },
-        ) as? JsonObject ?: JsonObject(emptyMap())
-        val items = (result["sessions"] as? JsonArray).orEmpty().mapNotNull { elem ->
-            val obj = elem as? JsonObject ?: return@mapNotNull null
-            val sid = obj.str("session_id") ?: return@mapNotNull null
-            SessionSummary(
-                sessionId = sid,
-                title = obj.str("title") ?: sid,
-                profile = obj.str("profile") ?: currentProfile,
-                source = obj.str("source") ?: "gui",
-                running = obj.bool("running") ?: false,
-                unread = obj.bool("unread") ?: false,
-                revision = obj.long("revision") ?: 0L,
-                executionGeneration = obj.long("execution_generation") ?: 0L,
-                model = obj.str("model"),
-                provider = obj.str("provider"),
-                lastPreview = obj.str("preview").orEmpty(),
-            )
+        val storedRes = runCatching {
+            wsClient.callRpc(
+                method = "session.list",
+                params = buildJsonObject {
+                    put("profile", currentProfile)
+                    put("scope", "stored")
+                    put("picker", true)
+                    put("limit", 50)
+                },
+            ) as? JsonObject
+        }.getOrNull()
+
+        val liveRes = runCatching {
+            wsClient.callRpc(
+                method = "session.list",
+                params = buildJsonObject {
+                    put("profile", currentProfile)
+                    put("scope", "live")
+                    put("limit", 50)
+                },
+            ) as? JsonObject
+        }.getOrNull()
+
+        if (storedRes == null && liveRes == null) {
+            error("Failed to fetch session list from gateway")
         }
+
+        val liveItems = parseSessionListItems(liveRes)
+        val storedItems = parseSessionListItems(storedRes)
+        val mergedById = LinkedHashMap<String, SessionSummary>()
+
+        // Put running/live sessions first, then enrich and append stored sessions.
+        liveItems.forEach { item ->
+            mergedById[item.sessionId] = item
+        }
+        storedItems.forEach { stored ->
+            val existing = mergedById[stored.sessionId]
+            mergedById[stored.sessionId] = if (existing != null) {
+                existing.copy(
+                    title = existing.title.takeUnless { it == existing.sessionId }.orEmpty().ifBlank { stored.title },
+                    source = existing.source.ifBlank { stored.source },
+                    model = existing.model ?: stored.model,
+                    provider = existing.provider ?: stored.provider,
+                    lastPreview = existing.lastPreview.ifBlank { stored.lastPreview },
+                    updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, stored.updatedAtEpochMs),
+                )
+            } else {
+                stored
+            }
+        }
+
+        val items = mergedById.values.toList()
         _sessions.value = items
         items
     }
@@ -234,9 +288,12 @@ class RealHermesClient(
         }
         val res = wsClient.callRpc("session.create", params) as JsonObject
         val summary = parseSessionSnapshot(res, fallbackTitle = title ?: "New Session")
+        subscribedSessions.add(summary.sessionId)
         _activeSessionId.value = summary.sessionId
         upsertSessionSummary(summary)
-        approvalStateMachine.restoreOpenRequests(summary.sessionId, res["open_requests"] as? JsonArray)
+        updateStreamWatermarkFromSnapshot(summary.sessionId, res)
+        hydrateSnapshotMessages(summary.sessionId, res)
+        restorePendingRequestsFromSnapshot(summary.sessionId, res)
         summary
     }
 
@@ -244,16 +301,28 @@ class RealHermesClient(
         val params = buildJsonObject {
             put("session_id", sessionId)
             put("profile", currentProfile)
+            put("display_projection", true)
         }
         val res = wsClient.callRpc("session.resume", params) as JsonObject
-        val summary = parseSessionSnapshot(res, fallbackTitle = sessionId)
+        val existingTitle = _sessions.value.firstOrNull { it.sessionId == sessionId }?.title
+        val summary = parseSessionSnapshot(
+            res = res,
+            fallbackTitle = existingTitle?.takeIf { it.isNotBlank() } ?: sessionId,
+        )
+        subscribedSessions.add(summary.sessionId)
         _activeSessionId.value = summary.sessionId
         upsertSessionSummary(summary)
-        approvalStateMachine.restoreOpenRequests(summary.sessionId, res["open_requests"] as? JsonArray)
+        updateStreamWatermarkFromSnapshot(summary.sessionId, res)
+        hydrateSnapshotMessages(summary.sessionId, res)
+        restorePendingRequestsFromSnapshot(summary.sessionId, res)
         summary
     }
 
     override suspend fun sendPrompt(sessionId: String, text: String): Result<Unit> = runCatching {
+        if (sessionId !in subscribedSessions) {
+            val openError = openSession(sessionId).exceptionOrNull()
+            if (openError != null) throw openError
+        }
         val userMsg = ChatMessage(
             id = "u-${UUID.randomUUID()}",
             sessionId = sessionId,
@@ -269,9 +338,32 @@ class RealHermesClient(
             put("session_id", sessionId)
             put("text", text)
             put("submission_id", UUID.randomUUID().toString())
-            put("surface", "android")
         }
-        wsClient.callRpc("prompt.submit", params)
+        try {
+            val res = wsClient.callRpc("prompt.submit", params) as? JsonObject
+            val nextGen = res?.long("execution_generation")
+            if (nextGen != null) {
+                _sessions.update { list ->
+                    list.map { if (it.sessionId == sessionId) it.copy(executionGeneration = nextGen) else it }
+                }
+            }
+        } catch (t: Throwable) {
+            wsClient.isTurnActive = false
+            _messagesBySession.update { map ->
+                val list = map[sessionId].orEmpty().map { msg ->
+                    if (msg.id == userMsg.id) {
+                        msg.copy(
+                            status = MessageStatus.ERROR,
+                            errorMessage = t.message ?: "Prompt submit failed",
+                        )
+                    } else {
+                        msg
+                    }
+                }
+                map + (sessionId to list)
+            }
+            throw t
+        }
     }.map { }
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> = runCatching {
@@ -393,7 +485,7 @@ class RealHermesClient(
                 sessionId = sid,
                 jobId = obj.str("job_id").orEmpty(),
                 jobName = obj.str("job_name") ?: sid,
-                deliveredAt = obj.str("delivered_at").orEmpty(),
+                deliveredAt = formatDeliveredAt(obj["delivered_at"] as? JsonPrimitive),
                 preview = obj.str("preview").orEmpty(),
                 unread = obj.bool("unread") ?: false,
                 running = obj.bool("running") ?: false,
@@ -780,19 +872,60 @@ class RealHermesClient(
                 method = "commands.catalog",
                 params = buildJsonObject { put("profile", currentProfile) },
             ) as? JsonObject ?: return
-            val commands = (res["commands"] as? JsonArray).orEmpty().mapNotNull { elem ->
-                val obj = elem as? JsonObject ?: return@mapNotNull null
-                val name = obj.str("name") ?: return@mapNotNull null
-                SlashCommandItem(
+            val seen = LinkedHashMap<String, SlashCommandItem>()
+
+            fun addCommand(name: String, description: String, category: String, kind: String) {
+                val cleanName = if (name.startsWith("/")) name else "/$name"
+                if (cleanName.length <= 1 || seen.containsKey(cleanName)) return
+                seen[cleanName] = SlashCommandItem(
+                    name = cleanName,
+                    display = cleanName,
+                    description = description,
+                    category = category,
+                    kind = kind,
+                )
+            }
+
+            (res["categories"] as? JsonArray).orEmpty().forEach { catElem ->
+                val catObj = catElem as? JsonObject ?: return@forEach
+                val categoryName = catObj.str("name") ?: "general"
+                (catObj["pairs"] as? JsonArray).orEmpty().forEach { pairElem ->
+                    val pair = pairElem as? JsonArray ?: return@forEach
+                    val cmd = (pair.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    val desc = (pair.getOrNull(1) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    addCommand(cmd, desc, categoryName, "command")
+                }
+            }
+
+            (res["pairs"] as? JsonArray).orEmpty().forEach { pairElem ->
+                val pair = pairElem as? JsonArray ?: return@forEach
+                val cmd = (pair.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                val desc = (pair.getOrNull(1) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                addCommand(cmd, desc, "general", "command")
+            }
+
+            (res["plugin_commands"] as? JsonObject)?.forEach { (cmd, descElem) ->
+                val desc = (descElem as? JsonPrimitive)?.contentOrNull.orEmpty()
+                addCommand(cmd, desc, "plugin", "plugin")
+            }
+
+            (res["skills"] as? JsonObject)?.forEach { (skillName, _) ->
+                addCommand(skillName, "Invoke skill /$skillName", "skills", "skill")
+            }
+
+            (res["commands"] as? JsonArray).orEmpty().forEach { elem ->
+                val obj = elem as? JsonObject ?: return@forEach
+                val name = obj.str("name") ?: return@forEach
+                addCommand(
                     name = name,
-                    display = obj.str("display") ?: name,
                     description = obj.str("description").orEmpty(),
                     category = obj.str("category") ?: "general",
                     kind = obj.str("kind") ?: "command",
                 )
             }
-            if (commands.isNotEmpty()) {
-                _slashCommands.value = commands
+
+            if (seen.isNotEmpty()) {
+                _slashCommands.value = seen.values.toList()
             }
         }.getOrElse { }
     }
@@ -810,6 +943,43 @@ class RealHermesClient(
                 }
             }
 
+            "session.title" -> {
+                val targetSid = event.payload.str("session_id") ?: sid
+                val newTitle = event.payload.str("title")
+                if (!targetSid.isNullOrBlank() && !newTitle.isNullOrBlank()) {
+                    _sessions.update { list ->
+                        list.map { if (it.sessionId == targetSid) it.copy(title = newTitle) else it }
+                    }
+                }
+            }
+
+            "error" -> if (sid != null) {
+                wsClient.isTurnActive = false
+                val errMsg = event.payload.str("message") ?: "Gateway session error"
+                val activeTurnId = latestStreamingTurnId(sid)
+                if (activeTurnId != null) {
+                    updateStreamingAssistant(sid, activeTurnId) { msg ->
+                        msg.copy(
+                            status = MessageStatus.ERROR,
+                            errorMessage = errMsg,
+                        )
+                    }
+                } else {
+                    appendMessage(
+                        sid,
+                        ChatMessage(
+                            id = "err-${UUID.randomUUID()}",
+                            sessionId = sid,
+                            role = ChatRole.ASSISTANT,
+                            content = "",
+                            status = MessageStatus.ERROR,
+                            errorMessage = errMsg,
+                            createdAtEpochMs = nowMs(),
+                        ),
+                    )
+                }
+            }
+
             "agent.terminal.output" -> {
                 val chunk = event.payload.str("chunk").orEmpty()
                 if (chunk.isNotEmpty()) appendTerminalText(chunk)
@@ -821,7 +991,9 @@ class RealHermesClient(
             }
 
             "message.start" -> if (sid != null) {
-                val turnId = event.payload.str("turn_id") ?: "turn-${nowMs()}"
+                val turnId = event.payload.str("turn_id")
+                    ?: latestEmptyPendingTurnId(sid)
+                    ?: "turn-pending-${nowMs()}"
                 if (!turnAccumulators.containsKey(turnId)) {
                     turnAccumulators[turnId] = TurnSegmentAccumulator(turnId)
                 }
@@ -829,16 +1001,29 @@ class RealHermesClient(
             }
 
             "message.delta" -> if (sid != null) {
-                val delta = TurnSegmentAccumulator.parseDeltaEvent(event)
-                val acc = turnAccumulators.getOrPut(delta.turnId) { TurnSegmentAccumulator(delta.turnId) }
-                val updatedText = acc.applyDelta(delta.text, delta.segment, delta.offset)
-                updateStreamingAssistant(sid, delta.turnId) { msg ->
+                val rawTurnId = event.payload.str("turn_id")
+                val resolvedTurnId = if (!rawTurnId.isNullOrBlank()) {
+                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rawTurnId
+                } else {
+                    latestStreamingTurnId(sid) ?: "turn-default"
+                }
+                val parsed = TurnSegmentAccumulator.parseDeltaEvent(event)
+                val acc = turnAccumulators.getOrPut(resolvedTurnId) { TurnSegmentAccumulator(resolvedTurnId) }
+                val updatedText = acc.applyDelta(parsed.text, parsed.segment, parsed.offset)
+                updateStreamingAssistant(sid, resolvedTurnId) { msg ->
                     msg.copy(content = updatedText)
                 }
             }
 
-            "reasoning.delta", "thinking.delta" -> if (sid != null) {
-                val turnId = event.payload.str("turn_id") ?: latestStreamingTurnId(sid) ?: "turn-default"
+            "reasoning.delta", "thinking.delta", "reasoning.available" -> if (sid != null) {
+                val rawTurnId = event.payload.str("turn_id")
+                val turnId = if (!rawTurnId.isNullOrBlank()) {
+                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rawTurnId
+                } else {
+                    latestStreamingTurnId(sid) ?: "turn-default"
+                }
                 val deltaText = event.payload.str("text").orEmpty()
                 val acc = turnAccumulators.getOrPut(turnId) { TurnSegmentAccumulator(turnId) }
                 val updatedReasoning = acc.appendReasoning(deltaText)
@@ -848,7 +1033,13 @@ class RealHermesClient(
             }
 
             "message.interim" -> if (sid != null) {
-                val turnId = event.payload.str("turn_id") ?: latestStreamingTurnId(sid) ?: "turn-default"
+                val rawTurnId = event.payload.str("turn_id")
+                val turnId = if (!rawTurnId.isNullOrBlank()) {
+                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rawTurnId
+                } else {
+                    latestStreamingTurnId(sid) ?: "turn-default"
+                }
                 val acc = turnAccumulators.getOrPut(turnId) { TurnSegmentAccumulator(turnId) }
                 val updatedText = acc.sealInterim(
                     text = event.payload.str("text"),
@@ -861,13 +1052,25 @@ class RealHermesClient(
             }
 
             "tool.generating", "tool.start", "tool.progress", "tool.complete", "tool.output_risk" -> if (sid != null) {
-                val turnId = event.payload.str("turn_id") ?: latestStreamingTurnId(sid) ?: "turn-default"
+                val rawTurnId = event.payload.str("turn_id")
+                val turnId = if (!rawTurnId.isNullOrBlank()) {
+                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rawTurnId
+                } else {
+                    latestStreamingTurnId(sid) ?: "turn-default"
+                }
                 applyToolEvent(sid, turnId, event)
             }
 
             "message.complete" -> if (sid != null) {
                 wsClient.isTurnActive = false
-                val turnId = event.payload.str("turn_id") ?: latestStreamingTurnId(sid) ?: "turn-default"
+                val rawTurnId = event.payload.str("turn_id")
+                val turnId = if (!rawTurnId.isNullOrBlank()) {
+                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rawTurnId
+                } else {
+                    latestStreamingTurnId(sid) ?: "turn-default"
+                }
                 val acc = turnAccumulators.remove(turnId) ?: TurnSegmentAccumulator(turnId)
                 val finalContent = acc.applyComplete(
                     finalText = event.payload.str("text"),
@@ -882,16 +1085,18 @@ class RealHermesClient(
                 val usageObj = event.payload["usage"] as? JsonObject
                 val usage = usageObj?.let {
                     TokenUsage(
-                        inputTokens = (it["input_tokens"] as? JsonPrimitive)?.intOrNull ?: 0,
-                        outputTokens = (it["output_tokens"] as? JsonPrimitive)?.intOrNull ?: 0,
-                        reasoningTokens = (it["reasoning_tokens"] as? JsonPrimitive)?.intOrNull ?: 0,
-                        cachedInputTokens = (it["cached_input_tokens"] as? JsonPrimitive)?.intOrNull ?: 0,
+                        inputTokens = it.int("input") ?: it.int("input_tokens") ?: it.int("prompt") ?: 0,
+                        outputTokens = it.int("output") ?: it.int("output_tokens") ?: it.int("completion") ?: 0,
+                        reasoningTokens = it.int("reasoning") ?: it.int("reasoning_tokens") ?: 0,
+                        cachedInputTokens = it.int("cache_read") ?: it.int("cached_input_tokens") ?: 0,
                     )
                 }
                 updateStreamingAssistant(sid, turnId) { msg ->
+                    val cleanedTools = msg.toolCalls.filterNot { it.status == ToolCallStatus.GENERATING }
                     msg.copy(
                         content = finalContent.ifEmpty { msg.content },
                         reasoningText = acc.renderedReasoning().ifEmpty { msg.reasoningText },
+                        toolCalls = cleanedTools,
                         status = finalStatus,
                         usage = usage ?: msg.usage,
                         errorMessage = event.payload.str("error") ?: event.payload.str("failure_reason"),
@@ -909,54 +1114,305 @@ class RealHermesClient(
 
     private fun applyToolEvent(sessionId: String, turnId: String, event: InboundFrame.Event) {
         val payload = event.payload
-        val toolId = payload.str("tool_id") ?: payload.str("name") ?: return
-        val name = payload.str("name") ?: toolId
+        val explicitToolId = payload.str("tool_id")
+        val name = payload.str("name") ?: explicitToolId ?: return
+        val toolId = explicitToolId ?: name
         updateStreamingAssistant(sessionId, turnId) { msg ->
             val currentTools = msg.toolCalls.toMutableList()
-            val index = currentTools.indexOfFirst { it.toolId == toolId }
-            val existing = if (index >= 0) currentTools[index] else ToolCallStep(toolId = toolId, name = name)
+            val directIndex = currentTools.indexOfFirst { it.toolId == toolId }
+            val placeholderIndex = if (directIndex < 0 && explicitToolId != null) {
+                currentTools.indexOfFirst {
+                    it.status == ToolCallStatus.GENERATING && it.name == name && it.toolId == name
+                }
+            } else {
+                -1
+            }
+            val index = if (directIndex >= 0) directIndex else placeholderIndex
+            val base = if (index >= 0) {
+                currentTools[index].let {
+                    if (explicitToolId != null && it.toolId != explicitToolId) {
+                        it.copy(toolId = explicitToolId)
+                    } else {
+                        it
+                    }
+                }
+            } else {
+                ToolCallStep(toolId = toolId, name = name)
+            }
             val updated = when (event.type) {
-                "tool.generating" -> existing.copy(status = ToolCallStatus.GENERATING)
-                "tool.start" -> existing.copy(
+                "tool.generating" -> base.copy(status = ToolCallStatus.GENERATING)
+                "tool.start" -> base.copy(
                     status = ToolCallStatus.RUNNING,
                     context = payload.str("context"),
                     argsPreview = payload.str("args_text") ?: payload.str("preview").orEmpty(),
                 )
-                "tool.progress" -> existing.copy(
+                "tool.progress" -> base.copy(
                     status = ToolCallStatus.RUNNING,
                     progressPercent = (payload["percent"] as? JsonPrimitive)?.intOrNull,
                     progressMessage = payload.str("message"),
                 )
-                "tool.complete" -> existing.copy(
+                "tool.complete" -> base.copy(
                     status = ToolCallStatus.COMPLETED,
                     progressPercent = 100,
                     durationSeconds = payload["duration_s"]?.let { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() },
                     resultSummary = payload.str("summary") ?: payload.str("result_text"),
                     inlineDiff = payload.str("inline_diff"),
                 )
-                "tool.output_risk" -> existing.copy(
+                "tool.output_risk" -> base.copy(
                     riskRedacted = payload.bool("redacted") ?: true,
                 )
-                else -> existing
+                else -> base
             }
             if (index >= 0) currentTools[index] = updated else currentTools.add(updated)
             msg.copy(toolCalls = currentTools)
         }
     }
 
+    private fun parseSessionListItems(result: JsonObject?): List<SessionSummary> {
+        if (result == null) return emptyList()
+        return (result["sessions"] as? JsonArray).orEmpty().mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val sid = obj.str("session_id") ?: return@mapNotNull null
+            val rawTitle = obj.str("title").orEmpty()
+            val preview = obj.str("preview").orEmpty().ifBlank { obj.str("last_reply").orEmpty() }
+            val activeSeconds = obj.double("last_active_at") ?: obj.double("started_at")
+            val updatedAtMs = activeSeconds?.let { (it * 1_000.0).toLong() } ?: 0L
+            SessionSummary(
+                sessionId = sid,
+                title = rawTitle.ifBlank { preview.take(48).ifBlank { sid } },
+                profile = obj.str("profile") ?: currentProfile,
+                source = obj.str("source") ?: "gui",
+                running = obj.bool("running") ?: false,
+                unread = obj.bool("unread") ?: false,
+                revision = obj.long("revision") ?: 0L,
+                executionGeneration = obj.long("execution_generation") ?: 0L,
+                model = obj.str("model"),
+                provider = obj.str("provider"),
+                updatedAtEpochMs = updatedAtMs,
+                lastPreview = preview,
+            )
+        }
+    }
+
     private fun parseSessionSnapshot(res: JsonObject, fallbackTitle: String): SessionSummary {
         val sid = res.str("session_id") ?: error("Missing session_id in snapshot")
+        val info = res["info"] as? JsonObject
+        val title = info?.str("title")?.takeIf { it.isNotBlank() }
+            ?: res.str("title")?.takeIf { it.isNotBlank() }
+            ?: fallbackTitle
+        val preview = info?.str("preview")?.takeIf { it.isNotBlank() }
+            ?: res.str("preview").orEmpty()
+        val lastActiveSeconds = info?.double("last_active_at") ?: info?.double("started_at")
         return SessionSummary(
             sessionId = sid,
-            title = res.str("title") ?: fallbackTitle,
-            profile = res.str("profile") ?: currentProfile,
-            running = res.bool("running") ?: false,
+            title = title,
+            profile = info?.str("profile_name")?.takeIf { it.isNotBlank() }
+                ?: res.str("profile")
+                ?: currentProfile,
+            source = info?.str("source") ?: res.str("source") ?: "gui",
+            running = res.bool("running") ?: info?.bool("running") ?: false,
             revision = res.long("revision") ?: 0L,
             executionGeneration = res.long("execution_generation") ?: 0L,
             subscriptionId = res.str("subscription_id"),
-            model = res.str("model"),
-            provider = res.str("provider"),
+            model = info?.str("model")?.takeIf { it.isNotBlank() } ?: res.str("model"),
+            provider = info?.str("provider")?.takeIf { it.isNotBlank() } ?: res.str("provider"),
+            updatedAtEpochMs = lastActiveSeconds?.let { (it * 1_000.0).toLong() } ?: 0L,
+            lastPreview = preview,
         )
+    }
+
+    private fun updateStreamWatermarkFromSnapshot(sessionId: String, res: JsonObject) {
+        streamAssembler.updateSessionWatermark(
+            sessionId = sessionId,
+            seq = res.long("last_sequence"),
+            replayEpoch = res.str("replay_epoch"),
+        )
+    }
+
+    private fun hydrateSnapshotMessages(sessionId: String, res: JsonObject) {
+        val omitted = res.bool("messages_omitted") ?: false
+        if (omitted && _messagesBySession.value[sessionId].orEmpty().isNotEmpty()) {
+            return
+        }
+        val rows = (res["display_messages"] as? JsonArray) ?: (res["messages"] as? JsonArray) ?: return
+        val parsed = parseTranscriptMessages(sessionId, rows)
+        if (!omitted || parsed.isNotEmpty()) {
+            _messagesBySession.update { map -> map + (sessionId to parsed) }
+        }
+    }
+
+    private fun parseTranscriptMessages(sessionId: String, rows: JsonArray): List<ChatMessage> {
+        val result = mutableListOf<ChatMessage>()
+        val pendingTools = mutableListOf<ToolCallStep>()
+
+        fun flushToolsIntoTurn() {
+            if (pendingTools.isEmpty()) return
+            val lastIdx = result.indexOfLast { it.role == ChatRole.ASSISTANT }
+            val lastUserIdx = result.indexOfLast { it.role == ChatRole.USER }
+            if (lastIdx > lastUserIdx && lastIdx >= 0) {
+                val existing = result[lastIdx]
+                result[lastIdx] = existing.copy(toolCalls = existing.toolCalls + pendingTools)
+            } else {
+                result.add(
+                    ChatMessage(
+                        id = "hist-tools-${result.size}",
+                        sessionId = sessionId,
+                        role = ChatRole.ASSISTANT,
+                        content = "",
+                        toolCalls = pendingTools.toList(),
+                        status = MessageStatus.COMPLETE,
+                        createdAtEpochMs = nowMs(),
+                    ),
+                )
+            }
+            pendingTools.clear()
+        }
+
+        rows.forEachIndexed { index, elem ->
+            val obj = elem as? JsonObject ?: return@forEachIndexed
+            val role = obj.str("role") ?: return@forEachIndexed
+            if (role == "system" || obj.str("display_kind") == "hidden") return@forEachIndexed
+            val tsSeconds = obj.double("timestamp")
+            val createdMs = tsSeconds?.let { (it * 1_000.0).toLong() } ?: 0L
+
+            when (role) {
+                "tool" -> {
+                    val toolId = obj.str("tool_call_id") ?: "tool-$index"
+                    val name = obj.str("name") ?: "tool"
+                    val argsText = (obj["args"] as? JsonObject)?.toString().orEmpty()
+                    val summary = extractTranscriptText(obj)
+                    pendingTools.add(
+                        ToolCallStep(
+                            toolId = toolId,
+                            name = name,
+                            status = ToolCallStatus.COMPLETED,
+                            context = obj.str("context"),
+                            argsPreview = argsText,
+                            resultSummary = summary.takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+
+                "user" -> {
+                    flushToolsIntoTurn()
+                    val text = extractTranscriptText(obj)
+                    if (text.isNotBlank()) {
+                        val rowId = obj.long("row_id")
+                        result.add(
+                            ChatMessage(
+                                id = rowId?.let { "row-$it" } ?: "hist-u-$index",
+                                sessionId = sessionId,
+                                role = ChatRole.USER,
+                                content = text,
+                                status = MessageStatus.COMPLETE,
+                                createdAtEpochMs = createdMs,
+                            ),
+                        )
+                    }
+                }
+
+                "assistant" -> {
+                    val text = extractTranscriptText(obj)
+                    val reasoning = obj.str("reasoning")
+                        ?: obj.str("reasoning_content")
+                        .orEmpty()
+                    if (text.isBlank() && reasoning.isBlank() && pendingTools.isEmpty()) {
+                        return@forEachIndexed
+                    }
+                    val rowId = obj.long("row_id")
+                    result.add(
+                        ChatMessage(
+                            id = rowId?.let { "row-$it" } ?: "hist-a-$index",
+                            sessionId = sessionId,
+                            role = ChatRole.ASSISTANT,
+                            content = text,
+                            reasoningText = reasoning,
+                            toolCalls = pendingTools.toList(),
+                            status = MessageStatus.COMPLETE,
+                            createdAtEpochMs = createdMs,
+                        ),
+                    )
+                    pendingTools.clear()
+                }
+            }
+        }
+        flushToolsIntoTurn()
+        return result
+    }
+
+    private fun extractTranscriptText(obj: JsonObject): String {
+        val textField = obj.str("text")
+        if (!textField.isNullOrEmpty()) return textField
+        val contentElem = obj["content"] ?: return ""
+        return when (contentElem) {
+            is JsonPrimitive -> contentElem.contentOrNull.orEmpty()
+            is JsonArray -> buildString {
+                contentElem.forEach { part ->
+                    val partObj = part as? JsonObject ?: return@forEach
+                    val partText = partObj.str("text") ?: partObj.str("content")
+                    if (!partText.isNullOrEmpty()) {
+                        if (isNotEmpty()) append('\n')
+                        append(partText)
+                    }
+                }
+            }
+            else -> ""
+        }
+    }
+
+    private fun restorePendingRequestsFromSnapshot(sessionId: String, res: JsonObject) {
+        approvalStateMachine.restoreOpenRequests(sessionId, res["open_requests"] as? JsonArray)
+        val prompts = (res["prompts"] as? JsonArray) ?: return
+        val approvalPrompts = JsonArray(
+            prompts.mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                if (obj.str("kind") == "approval") obj else null
+            },
+        )
+        if (approvalPrompts.isNotEmpty()) {
+            approvalStateMachine.restoreOpenRequests(sessionId, approvalPrompts)
+        }
+    }
+
+    private fun latestEmptyPendingTurnId(sessionId: String): String? =
+        _messagesBySession.value[sessionId]
+            ?.lastOrNull {
+                it.role == ChatRole.ASSISTANT &&
+                    it.status == MessageStatus.STREAMING &&
+                    it.turnId?.startsWith("turn-pending-") == true &&
+                    it.content.isEmpty() &&
+                    it.reasoningText.isEmpty() &&
+                    it.toolCalls.isEmpty()
+            }
+            ?.turnId
+
+    private fun rebindPendingTurnIfNeeded(sessionId: String, realTurnId: String) {
+        val pendingTurnId = latestEmptyPendingTurnId(sessionId) ?: return
+        if (pendingTurnId == realTurnId) return
+        turnAccumulators.remove(pendingTurnId)
+        turnAccumulators.putIfAbsent(realTurnId, TurnSegmentAccumulator(realTurnId))
+        _messagesBySession.update { map ->
+            val list = map[sessionId].orEmpty().map { msg ->
+                if (msg.turnId == pendingTurnId && msg.role == ChatRole.ASSISTANT) {
+                    msg.copy(turnId = realTurnId)
+                } else {
+                    msg
+                }
+            }
+            map + (sessionId to list)
+        }
+    }
+
+    private fun formatDeliveredAt(primitive: JsonPrimitive?): String {
+        if (primitive == null) return ""
+        val epochSeconds = primitive.doubleOrNull
+        if (epochSeconds != null && epochSeconds > 0.0) {
+            return runCatching {
+                val instant = Instant.ofEpochMilli((epochSeconds * 1_000.0).toLong())
+                INBOX_TIME_FORMATTER.format(instant.atZone(ZoneId.systemDefault()))
+            }.getOrElse { primitive.contentOrNull.orEmpty() }
+        }
+        return primitive.contentOrNull.orEmpty()
     }
 
     private fun upsertSessionSummary(summary: SessionSummary) {
@@ -1028,9 +1484,13 @@ class RealHermesClient(
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
     private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+    private fun JsonObject.double(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 
     companion object {
         private const val MAX_TERMINAL_BUFFER_CHARS = 64_000
+        private val INBOX_TIME_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("MM-dd HH:mm")
     }
 }

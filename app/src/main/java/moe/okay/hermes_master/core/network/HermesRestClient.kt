@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
 import moe.okay.hermes_master.core.model.CronJob
@@ -65,6 +67,7 @@ class HermesRestClient(
     private val json = HermesJsonRpcCodec.wireJson
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val emptyJsonBody: RequestBody = "{}".toRequestBody(jsonMediaType)
+    private val emptyBody: RequestBody = ByteArray(0).toRequestBody(null)
 
     suspend fun health(node: GatewayNodeConfig): RestResult<HealthPayload> =
         executeJsonObject(
@@ -123,7 +126,7 @@ class HermesRestClient(
             method = "POST",
             apiPath = "api/webapp/socket-ticket",
             extraQuery = mapOf("socket" to "host-terminal"),
-            body = emptyJsonBody,
+            body = emptyBody,
             authenticated = true,
         )
     ) {
@@ -144,26 +147,36 @@ class HermesRestClient(
         node: GatewayNodeConfig,
         secret: GatewayNodeSecret?,
         profile: String?,
-    ): RestResult<List<CronJob>> = executeJsonObject(
+    ): RestResult<List<CronJob>> = executeJsonElement(
         node = node,
         secret = secret,
         method = "GET",
         apiPath = "api/cron/jobs",
         profile = profile,
-    ).mapSuccess { obj ->
-        val jobs = (obj["jobs"] as? JsonArray).orEmpty()
-        jobs.mapNotNull { elem ->
-            val jobObj = elem as? JsonObject ?: return@mapNotNull null
+    ).mapSuccess { elem ->
+        val jobs = extractJsonArray(elem, "jobs")
+        jobs.mapNotNull { itemElem ->
+            val jobObj = itemElem as? JsonObject ?: return@mapNotNull null
+            val id = jobObj.str("id") ?: jobObj.str("job_id") ?: return@mapNotNull null
+            val scheduleObj = jobObj["schedule"] as? JsonObject
+            val schedule = jobObj.str("schedule_display")
+                ?: jobObj.str("schedule")
+                ?: scheduleObj?.let { it.str("display") ?: it.str("expr") ?: it.str("kind") }
+                ?: jobObj.str("cron").orEmpty()
+            val stateStr = jobObj.str("state")?.lowercase()
+            val paused = jobObj.bool("paused")
+                ?: ((stateStr == "paused") || !(jobObj.bool("enabled") ?: true))
+            val running = jobObj.bool("running") ?: (stateStr == "running")
             CronJob(
-                id = jobObj.str("id") ?: return@mapNotNull null,
-                name = jobObj.str("name") ?: jobObj.str("id").orEmpty(),
-                schedule = jobObj.str("schedule") ?: jobObj.str("cron").orEmpty(),
+                id = id,
+                name = jobObj.str("name")?.ifBlank { null } ?: id,
+                schedule = schedule,
                 prompt = jobObj.str("prompt").orEmpty(),
                 profile = jobObj.str("profile") ?: profile ?: "default",
                 deliver = jobObj.str("deliver") ?: "inbox",
-                paused = jobObj.bool("paused") ?: !(jobObj.bool("enabled") ?: true),
-                running = jobObj.bool("running") ?: false,
-                lastRunSummary = jobObj.str("last_run_summary"),
+                paused = paused,
+                running = running,
+                lastRunSummary = jobObj.str("last_run_summary") ?: jobObj.str("last_status"),
                 nextRunAt = jobObj.str("next_run_at"),
             )
         }
@@ -186,23 +199,23 @@ class HermesRestClient(
         node: GatewayNodeConfig,
         secret: GatewayNodeSecret?,
         profile: String?,
-    ): RestResult<List<SkillItem>> = executeJsonObject(
+    ): RestResult<List<SkillItem>> = executeJsonElement(
         node = node,
         secret = secret,
         method = "GET",
         apiPath = "api/skills",
         profile = profile,
-    ).mapSuccess { obj ->
-        val items = (obj["skills"] as? JsonArray).orEmpty()
-        items.mapNotNull { elem ->
-            val skill = elem as? JsonObject ?: return@mapNotNull null
+    ).mapSuccess { elem ->
+        val items = extractJsonArray(elem, "skills")
+        items.mapNotNull { skillElem ->
+            val skill = skillElem as? JsonObject ?: return@mapNotNull null
             SkillItem(
                 name = skill.str("name") ?: return@mapNotNull null,
                 description = skill.str("description").orEmpty(),
                 category = skill.str("category") ?: "general",
                 enabled = skill.bool("enabled") ?: true,
                 locked = skill.bool("locked") ?: false,
-                source = skill.str("source") ?: "builtin",
+                source = skill.str("provenance") ?: skill.str("source") ?: "builtin",
             )
         }
     }
@@ -271,7 +284,7 @@ class HermesRestClient(
                 val obj = memRes.value
                 val builtinFiles = obj["builtin_files"] as? JsonObject
                 val docs = mutableListOf<MemoryDocument>()
-                builtinFiles?.str("memory")?.let { content ->
+                formatBuiltinMemoryContent(builtinFiles?.get("memory") as? JsonPrimitive, "MEMORY.md")?.let { content ->
                     docs.add(
                         MemoryDocument(
                             id = "builtin:memory",
@@ -281,7 +294,7 @@ class HermesRestClient(
                         ),
                     )
                 }
-                builtinFiles?.str("user")?.let { content ->
+                formatBuiltinMemoryContent(builtinFiles?.get("user") as? JsonPrimitive, "USER.md")?.let { content ->
                     docs.add(
                         MemoryDocument(
                             id = "builtin:user",
@@ -309,7 +322,9 @@ class HermesRestClient(
                 }
                 RestResult.Success(
                     MemoryOverview(
-                        provider = obj.str("provider") ?: "builtin",
+                        provider = obj.str("active")?.ifBlank { null }
+                            ?: obj.str("provider")?.ifBlank { null }
+                            ?: "builtin",
                         documents = docs,
                     ),
                     httpCode = memRes.httpCode,
@@ -542,7 +557,44 @@ class HermesRestClient(
         extraQuery: Map<String, String?> = emptyMap(),
         body: RequestBody? = null,
         authenticated: Boolean = true,
-    ): RestResult<JsonObject> = withContext(Dispatchers.IO) {
+    ): RestResult<JsonObject> = when (
+        val res = executeJsonElement(
+            node = node,
+            secret = secret,
+            method = method,
+            apiPath = apiPath,
+            profile = profile,
+            extraQuery = extraQuery,
+            body = body,
+            authenticated = authenticated,
+        )
+    ) {
+        is RestResult.Success -> {
+            val obj = res.value as? JsonObject
+            if (obj != null) {
+                RestResult.Success(obj, httpCode = res.httpCode, latencyMs = res.latencyMs)
+            } else {
+                RestResult.Failure(
+                    message = "Expected JSON object from /$apiPath",
+                    httpCode = res.httpCode,
+                )
+            }
+        }
+        is RestResult.Unauthorized -> res
+        is RestResult.NotFound -> res
+        is RestResult.Failure -> res
+    }
+
+    private suspend fun executeJsonElement(
+        node: GatewayNodeConfig,
+        secret: GatewayNodeSecret?,
+        method: String,
+        apiPath: String,
+        profile: String? = null,
+        extraQuery: Map<String, String?> = emptyMap(),
+        body: RequestBody? = null,
+        authenticated: Boolean = true,
+    ): RestResult<JsonElement> = withContext(Dispatchers.IO) {
         val url = try {
             HermesUrlResolver.restUrl(
                 baseUrl = node.baseUrl,
@@ -583,7 +635,7 @@ class HermesRestClient(
                         val parsed = if (rawBody.isBlank()) {
                             JsonObject(emptyMap())
                         } else {
-                            json.parseToJsonElement(rawBody).jsonObject
+                            json.parseToJsonElement(rawBody)
                         }
                         RestResult.Success(parsed, httpCode = response.code, latencyMs = elapsed)
                     }
@@ -607,6 +659,19 @@ class HermesRestClient(
         } catch (t: Throwable) {
             RestResult.Failure(t.message ?: t.javaClass.simpleName)
         }
+    }
+
+    private fun extractJsonArray(element: JsonElement, objectKey: String): JsonArray = when (element) {
+        is JsonArray -> element
+        is JsonObject -> (element[objectKey] as? JsonArray) ?: JsonArray(emptyList())
+        else -> JsonArray(emptyList())
+    }
+
+    private fun formatBuiltinMemoryContent(primitive: JsonPrimitive?, fileLabel: String): String? {
+        if (primitive == null) return null
+        if (primitive.isString) return primitive.content
+        val bytes = primitive.longOrNull ?: return primitive.contentOrNull
+        return "$fileLabel ($bytes bytes on gateway)"
     }
 
     private fun applyAuthHeaders(
