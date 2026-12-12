@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.DiagnosticStepStatus
 import moe.okay.hermes_master.core.model.GatewayAuthMode
 import moe.okay.hermes_master.core.model.HermesUserPreferences
@@ -149,6 +150,56 @@ class SettingsViewModelTest {
                 }
                 assertFalse(diagState.isRunningDiagnostics)
                 assertTrue(diagState.diagnostics!!.steps.all { it.status == DiagnosticStepStatus.PASSED })
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun codeFontPresetSizeAndCustomFontLifecyclePersistCorrectly(): Unit = runBlocking {
+        val collector = testScope.launch { viewModel.uiState.collect {} }
+        try {
+            withTimeout(5_000L) {
+                val initial = viewModel.uiState.first()
+                assertEquals(CodeFontPreset.IOSEVKA, initial.preferences.codeFontPreset)
+                assertEquals(HermesUserPreferences.DEFAULT_CODE_FONT_SIZE_SP, initial.preferences.codeFontSizeSp)
+                assertNull(initial.preferences.customCodeFontPath)
+
+                viewModel.updateCodeFontPreset(CodeFontPreset.JETBRAINS_MONO)
+                val jetbrains = viewModel.uiState.first {
+                    it.preferences.codeFontPreset == CodeFontPreset.JETBRAINS_MONO
+                }
+                assertEquals(CodeFontPreset.JETBRAINS_MONO, jetbrains.preferences.codeFontPreset)
+
+                // Verify font size is clamped cleanly to MIN..MAX
+                viewModel.updateCodeFontSizeSp(42)
+                val clampedMax = viewModel.uiState.first {
+                    it.preferences.codeFontSizeSp == HermesUserPreferences.MAX_CODE_FONT_SIZE_SP
+                }
+                assertEquals(HermesUserPreferences.MAX_CODE_FONT_SIZE_SP, clampedMax.preferences.codeFontSizeSp)
+
+                viewModel.applyCustomCodeFont(
+                    path = "/data/user/0/moe.okay.hermes_master/files/custom_fonts/test.ttf",
+                    displayName = "MapleMono",
+                    notice = "Applied custom font \"MapleMono\"",
+                )
+                val customApplied = viewModel.uiState.first {
+                    it.preferences.codeFontPreset == CodeFontPreset.CUSTOM &&
+                        it.preferences.customCodeFontName == "MapleMono"
+                }
+                assertEquals(
+                    "/data/user/0/moe.okay.hermes_master/files/custom_fonts/test.ttf",
+                    customApplied.preferences.customCodeFontPath,
+                )
+
+                viewModel.clearCustomCodeFont(notice = "Removed custom font")
+                val reverted = viewModel.uiState.first {
+                    it.preferences.customCodeFontPath == null &&
+                        it.preferences.codeFontPreset == CodeFontPreset.IOSEVKA
+                }
+                assertEquals(CodeFontPreset.IOSEVKA, reverted.preferences.codeFontPreset)
+                assertNull(reverted.preferences.customCodeFontName)
             }
         } finally {
             collector.cancelAndJoin()

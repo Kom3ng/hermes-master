@@ -299,6 +299,11 @@ fun DesignSystemGalleryScreen(
                             style = HermesTheme.codeTypography.telemetry,
                             color = MaterialTheme.colorScheme.primary,
                         )
+                        Text(
+                            text = stringResource(R.string.settings_code_font_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 

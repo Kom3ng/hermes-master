@@ -63,6 +63,7 @@ fun ChatMarkdownView(
     val blocks = remember(markdown) { ChatMarkdownParser.parse(markdown) }
     val colorScheme = MaterialTheme.colorScheme
     val extended = HermesTheme.extendedColors
+    val inlineCodeFontFamily = HermesTheme.codeTypography.inlineCode.fontFamily ?: FontFamily.Monospace
 
     SelectionContainer {
         Column(
@@ -78,7 +79,11 @@ fun ChatMarkdownView(
                             else -> MaterialTheme.typography.titleSmall
                         }
                         Text(
-                            text = buildInlineAnnotatedString(block.text, colorScheme.surfaceContainerHighest),
+                            text = buildInlineAnnotatedString(
+                                text = block.text,
+                                inlineCodeBg = colorScheme.surfaceContainerHighest,
+                                inlineCodeFontFamily = inlineCodeFontFamily,
+                            ),
                             style = style,
                             color = colorScheme.onSurface,
                             modifier = Modifier.semantics { heading() },
@@ -86,7 +91,11 @@ fun ChatMarkdownView(
                     }
                     is MarkdownBlock.Paragraph -> {
                         Text(
-                            text = buildInlineAnnotatedString(block.text, colorScheme.surfaceContainerHighest),
+                            text = buildInlineAnnotatedString(
+                                text = block.text,
+                                inlineCodeBg = colorScheme.surfaceContainerHighest,
+                                inlineCodeFontFamily = inlineCodeFontFamily,
+                            ),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colorScheme.onSurface,
                         )
@@ -106,8 +115,9 @@ fun ChatMarkdownView(
                                     )
                                     Text(
                                         text = buildInlineAnnotatedString(
-                                            item,
-                                            colorScheme.surfaceContainerHighest,
+                                            text = item,
+                                            inlineCodeBg = colorScheme.surfaceContainerHighest,
+                                            inlineCodeFontFamily = inlineCodeFontFamily,
                                         ),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = colorScheme.onSurface,
@@ -131,6 +141,7 @@ fun ChatMarkdownView(
                         MarkdownTableCard(
                             headers = block.headers,
                             rows = block.rows,
+                            inlineCodeFontFamily = inlineCodeFontFamily,
                         )
                     }
                 }
@@ -238,6 +249,7 @@ private fun MarkdownCodeBlockCard(
 private fun MarkdownTableCard(
     headers: List<String>,
     rows: List<List<String>>,
+    inlineCodeFontFamily: FontFamily,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -259,8 +271,9 @@ private fun MarkdownTableCard(
                 headers.forEach { header ->
                     Text(
                         text = buildInlineAnnotatedString(
-                            header,
-                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                            text = header,
+                            inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            inlineCodeFontFamily = inlineCodeFontFamily,
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -286,8 +299,9 @@ private fun MarkdownTableCard(
                     row.forEach { cell ->
                         Text(
                             text = buildInlineAnnotatedString(
-                                cell,
-                                MaterialTheme.colorScheme.surfaceContainerHighest,
+                                text = cell,
+                                inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                inlineCodeFontFamily = inlineCodeFontFamily,
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -303,6 +317,7 @@ private fun MarkdownTableCard(
 private fun buildInlineAnnotatedString(
     text: String,
     inlineCodeBg: Color,
+    inlineCodeFontFamily: FontFamily,
 ): AnnotatedString {
     val spans = ChatMarkdownParser.parseInline(text)
     return buildAnnotatedString {
@@ -317,7 +332,7 @@ private fun buildInlineAnnotatedString(
                 }
                 InlineSpanKind.CODE -> withStyle(
                     SpanStyle(
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = inlineCodeFontFamily,
                         fontWeight = FontWeight.Medium,
                         background = inlineCodeBg,
                     ),

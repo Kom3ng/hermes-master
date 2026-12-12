@@ -63,6 +63,10 @@ data class HermesUserPreferences(
     val themeMode: String = "System",
     val dynamicColor: Boolean = false,
     val reducedMotionOverride: Boolean? = null,
+    val codeFontPreset: CodeFontPreset = CodeFontPreset.IOSEVKA,
+    val customCodeFontPath: String? = null,
+    val customCodeFontName: String? = null,
+    val codeFontSizeSp: Int = DEFAULT_CODE_FONT_SIZE_SP,
     val useMockMode: Boolean = true,
     val activeNodeId: String = DEFAULT_MOCK_NODE_ID,
     val activeProfile: String = "default",
@@ -74,6 +78,9 @@ data class HermesUserPreferences(
     companion object {
         const val DEFAULT_MOCK_NODE_ID = "mock-local"
         const val DEFAULT_LOCAL_NODE_ID = "local-9119"
+        const val DEFAULT_CODE_FONT_SIZE_SP = 13
+        const val MIN_CODE_FONT_SIZE_SP = 11
+        const val MAX_CODE_FONT_SIZE_SP = 18
 
         fun defaultGatewayNodes(): List<GatewayNodeConfig> = listOf(
             GatewayNodeConfig(

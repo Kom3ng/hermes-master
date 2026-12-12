@@ -1,7 +1,11 @@
 package moe.okay.hermes_master.feature.settings
 
+import android.content.res.Resources
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -50,33 +55,44 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
+import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.GatewayAuthMode
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HermesUserPreferences
 import moe.okay.hermes_master.core.model.NodeKind
+import moe.okay.hermes_master.core.storage.CustomFontImportFailure
+import moe.okay.hermes_master.core.storage.CustomFontImportResult
+import moe.okay.hermes_master.core.storage.CustomFontStorage
 import moe.okay.hermes_master.feature.chat.toBadgeDetail
 import moe.okay.hermes_master.feature.chat.toBadgeStatus
 import moe.okay.hermes_master.hermesViewModelFactory
@@ -102,6 +118,11 @@ fun SettingsRoute(
         onThemeModeChange = settingsViewModel::updateThemeMode,
         onDynamicColorChange = settingsViewModel::updateDynamicColor,
         onReducedMotionChange = settingsViewModel::updateReducedMotion,
+        onCodeFontPresetChange = settingsViewModel::updateCodeFontPreset,
+        onCodeFontSizeChange = settingsViewModel::updateCodeFontSizeSp,
+        onApplyCustomCodeFont = settingsViewModel::applyCustomCodeFont,
+        onReportCustomFontError = settingsViewModel::reportCustomFontError,
+        onClearCustomCodeFont = settingsViewModel::clearCustomCodeFont,
         onApplyProfile = settingsViewModel::updateActiveProfile,
         onOpenNewNodeEditor = settingsViewModel::openNewNodeEditor,
         onOpenEditNodeEditor = settingsViewModel::openEditNodeEditor,
@@ -125,6 +146,11 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onReducedMotionChange: (Boolean) -> Unit,
+    onCodeFontPresetChange: (CodeFontPreset) -> Unit,
+    onCodeFontSizeChange: (Int) -> Unit,
+    onApplyCustomCodeFont: (path: String, displayName: String, notice: String) -> Unit,
+    onReportCustomFontError: (String) -> Unit,
+    onClearCustomCodeFont: (notice: String) -> Unit,
     onApplyProfile: (String, String) -> Unit,
     onOpenNewNodeEditor: () -> Unit,
     onOpenEditNodeEditor: (GatewayNodeConfig) -> Unit,
@@ -150,11 +176,36 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.preferences
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDeleteNode by remember { mutableStateOf<GatewayNodeConfig?>(null) }
 
-    LaunchedEffect(uiState.noticeBanner) {
-        val message = uiState.noticeBanner ?: return@LaunchedEffect
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            when (val result = CustomFontStorage.importFontFromUri(context, uri)) {
+                is CustomFontImportResult.Success -> {
+                    val notice = resources.getString(
+                        R.string.settings_code_font_applied_notice,
+                        result.displayName,
+                    )
+                    onApplyCustomCodeFont(result.filePath, result.displayName, notice)
+                }
+                is CustomFontImportResult.Failure -> {
+                    onReportCustomFontError(formatCustomFontFailure(resources, result.reason))
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.noticeBanner, uiState.errorBanner, uiState.isNodeEditorOpen) {
+        val message = uiState.noticeBanner
+            ?: uiState.errorBanner?.takeIf { !uiState.isNodeEditorOpen }
+            ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         onDismissBanner()
     }
@@ -426,6 +477,23 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                item("code_font_section") {
+                    val removedNotice = stringResource(R.string.settings_code_font_removed_notice)
+                    CodeTypographySettingsSection(
+                        selectedPreset = prefs.codeFontPreset,
+                        customFontPath = prefs.customCodeFontPath,
+                        customFontName = prefs.customCodeFontName,
+                        codeFontSizeSp = prefs.codeFontSizeSp,
+                        onSelectPreset = onCodeFontPresetChange,
+                        onImportCustomFont = { fontPickerLauncher.launch(arrayOf("*/*")) },
+                        onRemoveCustomFont = {
+                            CustomFontStorage.deleteCustomFontFile(context, prefs.customCodeFontPath)
+                            onClearCustomCodeFont(removedNotice)
+                        },
+                        onCodeFontSizeChange = onCodeFontSizeChange,
+                    )
                 }
 
                 item("tools_section") {
@@ -899,4 +967,211 @@ private fun GatewayNodeEditorSheet(
         }
         Spacer(modifier = Modifier.size(16.dp))
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CodeTypographySettingsSection(
+    selectedPreset: CodeFontPreset,
+    customFontPath: String?,
+    customFontName: String?,
+    codeFontSizeSp: Int,
+    onSelectPreset: (CodeFontPreset) -> Unit,
+    onImportCustomFont: () -> Unit,
+    onRemoveCustomFont: () -> Unit,
+    onCodeFontSizeChange: (Int) -> Unit,
+) {
+    val extended = HermesTheme.extendedColors
+    val fontSizeSliderState = rememberSliderState(
+        value = codeFontSizeSp.toFloat(),
+        steps = HermesUserPreferences.MAX_CODE_FONT_SIZE_SP - HermesUserPreferences.MIN_CODE_FONT_SIZE_SP - 1,
+        trackRange = HermesUserPreferences.MIN_CODE_FONT_SIZE_SP.toFloat()..
+            HermesUserPreferences.MAX_CODE_FONT_SIZE_SP.toFloat(),
+    )
+
+    LaunchedEffect(codeFontSizeSp) {
+        if (!fontSizeSliderState.isDragging && fontSizeSliderState.value.roundToInt() != codeFontSizeSp) {
+            fontSizeSliderState.value = codeFontSizeSp.toFloat()
+        }
+    }
+
+    val previewSizeSp = fontSizeSliderState.value
+        .roundToInt()
+        .coerceIn(
+            HermesUserPreferences.MIN_CODE_FONT_SIZE_SP,
+            HermesUserPreferences.MAX_CODE_FONT_SIZE_SP,
+        )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        HorizontalDivider()
+        Text(
+            text = stringResource(R.string.settings_code_font_section),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = stringResource(R.string.settings_code_font_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ToggleButton(
+                checked = selectedPreset == CodeFontPreset.IOSEVKA,
+                onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.IOSEVKA) },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.settings_code_font_preset_iosevka))
+            }
+            ToggleButton(
+                checked = selectedPreset == CodeFontPreset.JETBRAINS_MONO,
+                onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.JETBRAINS_MONO) },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.settings_code_font_preset_jetbrains))
+            }
+            ToggleButton(
+                checked = selectedPreset == CodeFontPreset.SOURCE_CODE_PRO,
+                onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.SOURCE_CODE_PRO) },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.settings_code_font_preset_source_code_pro))
+            }
+            ToggleButton(
+                checked = selectedPreset == CodeFontPreset.SYSTEM_MONOSPACE,
+                onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.SYSTEM_MONOSPACE) },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.settings_code_font_preset_system))
+            }
+            if (!customFontPath.isNullOrBlank()) {
+                ToggleButton(
+                    checked = selectedPreset == CodeFontPreset.CUSTOM,
+                    onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.CUSTOM) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.settings_code_font_preset_custom,
+                            customFontName ?: "Custom Font",
+                        ),
+                    )
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onImportCustomFont,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = HermesIcons.UploadFont,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_code_font_import),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (!customFontPath.isNullOrBlank()) {
+                TextButton(
+                    onClick = onRemoveCustomFont,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = HermesIcons.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_code_font_remove),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_code_font_size_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_code_font_size_value, previewSizeSp),
+                        style = HermesTheme.codeTypography.telemetry,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Slider(
+                    state = fontSizeSliderState,
+                    onValueChange = { newValue -> fontSizeSliderState.value = newValue },
+                    onValueChangeFinished = {
+                        onCodeFontSizeChange(
+                            fontSizeSliderState.value
+                                .roundToInt()
+                                .coerceIn(
+                                    HermesUserPreferences.MIN_CODE_FONT_SIZE_SP,
+                                    HermesUserPreferences.MAX_CODE_FONT_SIZE_SP,
+                                ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text(
+                    text = stringResource(R.string.settings_code_font_preview_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = extended.codeSurface,
+                    contentColor = extended.onCodeSurface,
+                    border = BorderStroke(1.dp, extended.codeBorder),
+                ) {
+                    Text(
+                        text = stringResource(R.string.typography_code_sample),
+                        style = HermesTheme.codeTypography.codeBlock.copy(
+                            fontSize = previewSizeSp.sp,
+                            lineHeight = (previewSizeSp + 7).sp,
+                        ),
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .horizontalScroll(rememberScrollState()),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatCustomFontFailure(
+    resources: Resources,
+    failure: CustomFontImportFailure,
+): String = when (failure) {
+    CustomFontImportFailure.UNREADABLE -> resources.getString(R.string.settings_code_font_error_unreadable)
+    CustomFontImportFailure.FILE_TOO_LARGE -> resources.getString(R.string.settings_code_font_error_too_large)
+    CustomFontImportFailure.INVALID_FONT_FORMAT -> resources.getString(R.string.settings_code_font_error_invalid_format)
 }

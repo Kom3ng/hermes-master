@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HermesUserPreferences
 
@@ -56,6 +58,40 @@ class HermesPreferencesStore(
             } else {
                 prefs[KEY_REDUCED_MOTION_OVERRIDE] = override
             }
+        }
+    }
+
+    suspend fun updateCodeFontPreset(preset: CodeFontPreset) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CODE_FONT_PRESET] = preset.name
+        }
+    }
+
+    suspend fun updateCustomCodeFont(path: String, displayName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_CODE_FONT_PATH] = path
+            prefs[KEY_CUSTOM_CODE_FONT_NAME] = displayName
+            prefs[KEY_CODE_FONT_PRESET] = CodeFontPreset.CUSTOM.name
+        }
+    }
+
+    suspend fun clearCustomCodeFont() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_CUSTOM_CODE_FONT_PATH)
+            prefs.remove(KEY_CUSTOM_CODE_FONT_NAME)
+            if (prefs[KEY_CODE_FONT_PRESET] == CodeFontPreset.CUSTOM.name) {
+                prefs[KEY_CODE_FONT_PRESET] = CodeFontPreset.IOSEVKA.name
+            }
+        }
+    }
+
+    suspend fun updateCodeFontSizeSp(sizeSp: Int) {
+        val coerced = sizeSp.coerceIn(
+            HermesUserPreferences.MIN_CODE_FONT_SIZE_SP,
+            HermesUserPreferences.MAX_CODE_FONT_SIZE_SP,
+        )
+        dataStore.edit { prefs ->
+            prefs[KEY_CODE_FONT_SIZE_SP] = coerced
         }
     }
 
@@ -127,10 +163,25 @@ class HermesPreferencesStore(
             ?: nodes.firstOrNull()?.id
             ?: HermesUserPreferences.DEFAULT_MOCK_NODE_ID
 
+        val codeFontPreset = CodeFontPreset.entries
+            .firstOrNull { it.name == prefs[KEY_CODE_FONT_PRESET] }
+            ?: CodeFontPreset.IOSEVKA
+        val customCodeFontPath = prefs[KEY_CUSTOM_CODE_FONT_PATH]?.takeIf { it.isNotBlank() }
+        val customCodeFontName = prefs[KEY_CUSTOM_CODE_FONT_NAME]?.takeIf { it.isNotBlank() }
+        val codeFontSizeSp = (prefs[KEY_CODE_FONT_SIZE_SP] ?: HermesUserPreferences.DEFAULT_CODE_FONT_SIZE_SP)
+            .coerceIn(
+                HermesUserPreferences.MIN_CODE_FONT_SIZE_SP,
+                HermesUserPreferences.MAX_CODE_FONT_SIZE_SP,
+            )
+
         return HermesUserPreferences(
             themeMode = prefs[KEY_THEME_MODE] ?: "System",
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             reducedMotionOverride = prefs[KEY_REDUCED_MOTION_OVERRIDE],
+            codeFontPreset = codeFontPreset,
+            customCodeFontPath = customCodeFontPath,
+            customCodeFontName = customCodeFontName,
+            codeFontSizeSp = codeFontSizeSp,
             useMockMode = prefs[KEY_USE_MOCK_MODE] ?: true,
             activeNodeId = activeNodeId,
             activeProfile = prefs[KEY_ACTIVE_PROFILE] ?: "default",
@@ -154,6 +205,10 @@ class HermesPreferencesStore(
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_REDUCED_MOTION_OVERRIDE = booleanPreferencesKey("reduced_motion_override")
+        private val KEY_CODE_FONT_PRESET = stringPreferencesKey("code_font_preset")
+        private val KEY_CUSTOM_CODE_FONT_PATH = stringPreferencesKey("custom_code_font_path")
+        private val KEY_CUSTOM_CODE_FONT_NAME = stringPreferencesKey("custom_code_font_name")
+        private val KEY_CODE_FONT_SIZE_SP = intPreferencesKey("code_font_size_sp")
         private val KEY_USE_MOCK_MODE = booleanPreferencesKey("use_mock_mode")
         private val KEY_ACTIVE_NODE_ID = stringPreferencesKey("active_node_id")
         private val KEY_ACTIVE_PROFILE = stringPreferencesKey("active_profile")

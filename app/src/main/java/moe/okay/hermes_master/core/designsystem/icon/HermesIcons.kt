@@ -56,7 +56,9 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -125,6 +127,8 @@ object HermesIcons {
     val Warning: ImageVector = Icons.Rounded.WarningAmber
     val Error: ImageVector = Icons.Rounded.ErrorOutline
     val Terminal: ImageVector = Icons.Rounded.Terminal
+    val CodeFont: ImageVector = Icons.Rounded.TextFields
+    val UploadFont: ImageVector = Icons.Rounded.UploadFile
     val Hub: ImageVector = Icons.Rounded.Hub
     val Settings: ImageVector = Icons.Rounded.Settings
 }

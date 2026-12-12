@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayAuthMode
@@ -101,6 +102,36 @@ class SettingsViewModel(
     fun updateReducedMotion(enabled: Boolean) {
         viewModelScope.launch {
             repository.preferencesStore.updateReducedMotionOverride(if (enabled) true else null)
+        }
+    }
+
+    fun updateCodeFontPreset(preset: CodeFontPreset) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateCodeFontPreset(preset)
+        }
+    }
+
+    fun updateCodeFontSizeSp(sizeSp: Int) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateCodeFontSizeSp(sizeSp)
+        }
+    }
+
+    fun applyCustomCodeFont(path: String, displayName: String, notice: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateCustomCodeFont(path = path, displayName = displayName)
+            localState.update { it.copy(errorBanner = null, noticeBanner = notice) }
+        }
+    }
+
+    fun reportCustomFontError(message: String) {
+        localState.update { it.copy(errorBanner = message) }
+    }
+
+    fun clearCustomCodeFont(notice: String) {
+        viewModelScope.launch {
+            repository.preferencesStore.clearCustomCodeFont()
+            localState.update { it.copy(errorBanner = null, noticeBanner = notice) }
         }
     }
 

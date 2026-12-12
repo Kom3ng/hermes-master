@@ -28,6 +28,9 @@ class MainActivity : ComponentActivity() {
                 themeMode = themeMode,
                 dynamicColor = prefs.dynamicColor,
                 reducedMotionOverride = prefs.reducedMotionOverride,
+                codeFontPreset = prefs.codeFontPreset,
+                customCodeFontPath = prefs.customCodeFontPath,
+                codeFontSizeSp = prefs.codeFontSizeSp,
             ) {
                 HermesAppShell(container = container)
             }

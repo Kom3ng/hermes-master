@@ -8,7 +8,10 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import moe.okay.hermes_master.core.model.CodeFontPreset
+import moe.okay.hermes_master.core.model.HermesUserPreferences
 
 enum class HermesThemeMode {
     System,
@@ -21,6 +24,9 @@ fun HermesTheme(
     themeMode: HermesThemeMode = HermesThemeMode.System,
     dynamicColor: Boolean = false,
     reducedMotionOverride: Boolean? = null,
+    codeFontPreset: CodeFontPreset = CodeFontPreset.IOSEVKA,
+    customCodeFontPath: String? = null,
+    codeFontSizeSp: Int = HermesUserPreferences.DEFAULT_CODE_FONT_SIZE_SP,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -40,10 +46,19 @@ fun HermesTheme(
     val extendedColors = if (darkTheme) DarkHermesExtendedColors else LightHermesExtendedColors
     val systemReducedMotion = rememberSystemReducedMotion()
     val reducedMotion = reducedMotionOverride ?: systemReducedMotion
+    val codeTypography = remember(codeFontPreset, customCodeFontPath, codeFontSizeSp) {
+        createHermesCodeTypography(
+            fontFamily = resolveCodeFontFamily(
+                preset = codeFontPreset,
+                customFontPath = customCodeFontPath,
+            ),
+            codeFontSizeSp = codeFontSizeSp,
+        )
+    }
 
     CompositionLocalProvider(
         LocalHermesExtendedColors provides extendedColors,
-        LocalHermesCodeTypography provides DefaultHermesCodeTypography,
+        LocalHermesCodeTypography provides codeTypography,
         LocalHermesReducedMotion provides reducedMotion,
     ) {
         MaterialExpressiveTheme(

@@ -1,12 +1,18 @@
 package moe.okay.hermes_master.core.designsystem.theme
 
+import android.graphics.Typeface
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import java.io.File
+import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.model.CodeFontPreset
+import moe.okay.hermes_master.core.model.HermesUserPreferences
 
 val HermesTypography = Typography(
     displaySmall = TextStyle(
@@ -94,6 +100,50 @@ val HermesTypography = Typography(
     ),
 )
 
+val IosevkaFontFamily: FontFamily = FontFamily(
+    Font(R.font.iosevka_regular, FontWeight.Normal),
+    Font(R.font.iosevka_medium, FontWeight.Medium),
+    Font(R.font.iosevka_semibold, FontWeight.SemiBold),
+    Font(R.font.iosevka_bold, FontWeight.Bold),
+)
+
+val JetBrainsMonoFontFamily: FontFamily = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
+)
+
+val SourceCodeProFontFamily: FontFamily = FontFamily(
+    Font(R.font.source_code_pro_regular, FontWeight.Normal),
+    Font(R.font.source_code_pro_medium, FontWeight.Medium),
+    Font(R.font.source_code_pro_bold, FontWeight.SemiBold),
+    Font(R.font.source_code_pro_bold, FontWeight.Bold),
+)
+
+/**
+ * Resolves the active monospace [FontFamily], safely falling back to [IosevkaFontFamily]
+ * if a previously imported custom font file is missing or cannot be loaded.
+ */
+fun resolveCodeFontFamily(
+    preset: CodeFontPreset,
+    customFontPath: String?,
+): FontFamily = when (preset) {
+    CodeFontPreset.IOSEVKA -> IosevkaFontFamily
+    CodeFontPreset.JETBRAINS_MONO -> JetBrainsMonoFontFamily
+    CodeFontPreset.SOURCE_CODE_PRO -> SourceCodeProFontFamily
+    CodeFontPreset.SYSTEM_MONOSPACE -> FontFamily.Monospace
+    CodeFontPreset.CUSTOM -> {
+        val file = customFontPath?.takeIf { it.isNotBlank() }?.let(::File)
+        if (file != null && file.isFile) {
+            runCatching { FontFamily(Typeface.createFromFile(file)) }
+                .getOrNull() ?: IosevkaFontFamily
+        } else {
+            IosevkaFontFamily
+        }
+    }
+}
+
 @Immutable
 data class HermesCodeTypography(
     val codeBlock: TextStyle,
@@ -102,33 +152,48 @@ data class HermesCodeTypography(
     val telemetry: TextStyle,
 )
 
-val DefaultHermesCodeTypography = HermesCodeTypography(
-    codeBlock = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 20.sp,
-    ),
-    inlineCode = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    terminal = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 18.sp,
-        fontFeatureSettings = "tnum",
-    ),
-    telemetry = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontFeatureSettings = "tnum",
-    ),
-)
+/**
+ * Builds the code/telemetry typography scale for the selected monospace [fontFamily] and size.
+ */
+fun createHermesCodeTypography(
+    fontFamily: FontFamily,
+    codeFontSizeSp: Int = HermesUserPreferences.DEFAULT_CODE_FONT_SIZE_SP,
+): HermesCodeTypography {
+    val size = codeFontSizeSp.coerceIn(
+        HermesUserPreferences.MIN_CODE_FONT_SIZE_SP,
+        HermesUserPreferences.MAX_CODE_FONT_SIZE_SP,
+    )
+    val terminalSize = (size - 1).coerceAtLeast(10)
+    return HermesCodeTypography(
+        codeBlock = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = size.sp,
+            lineHeight = (size + 7).sp,
+        ),
+        inlineCode = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = size.sp,
+            lineHeight = (size + 5).sp,
+        ),
+        terminal = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = terminalSize.sp,
+            lineHeight = (terminalSize + 6).sp,
+            fontFeatureSettings = "tnum",
+        ),
+        telemetry = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum",
+        ),
+    )
+}
+
+val DefaultHermesCodeTypography = createHermesCodeTypography(IosevkaFontFamily)
 
 val LocalHermesCodeTypography = staticCompositionLocalOf { DefaultHermesCodeTypography }
