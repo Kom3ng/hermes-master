@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
@@ -79,13 +81,30 @@ fun HermesEmptyStateView(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(onClick = onPrimaryAction) {
-                    Text(primaryActionLabel)
+                Button(
+                    onClick = onPrimaryAction,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = primaryActionLabel,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (secondaryActionLabel != null && onSecondaryAction != null) {
-                    OutlinedButton(onClick = onSecondaryAction) {
-                        Text(secondaryActionLabel)
+                    OutlinedButton(
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = secondaryActionLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -151,6 +170,7 @@ fun HermesErrorRecoveryView(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     onClick = onRetry,
@@ -158,12 +178,26 @@ fun HermesErrorRecoveryView(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text(retryLabel)
+                    Text(
+                        text = retryLabel,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (diagnoseLabel != null && onDiagnose != null) {
-                    OutlinedButton(onClick = onDiagnose) {
-                        Text(diagnoseLabel)
+                    OutlinedButton(
+                        onClick = onDiagnose,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = diagnoseLabel,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -214,6 +248,9 @@ fun HermesReconnectingBanner(
                 Text(
                     text = stringResource(R.string.reconnect_retry_now),
                     color = extended.onReconnectingContainer,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

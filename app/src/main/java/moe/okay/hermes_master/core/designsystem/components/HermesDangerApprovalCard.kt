@@ -8,8 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
@@ -49,7 +48,6 @@ enum class HermesApprovalDecision {
     Always,
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HermesDangerApprovalCard(
     riskBadge: String,
@@ -58,9 +56,21 @@ fun HermesDangerApprovalCard(
     commandPreview: String,
     onDecision: (HermesApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
+    allowedChoices: Set<HermesApprovalDecision> = setOf(
+        HermesApprovalDecision.Deny,
+        HermesApprovalDecision.Once,
+        HermesApprovalDecision.Session,
+        HermesApprovalDecision.Always,
+    ),
+    isSubmitting: Boolean = false,
 ) {
     val extended = HermesTheme.extendedColors
     var armedAlwaysAllow by rememberSaveable { mutableStateOf(false) }
+    val buttonPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    val showDeny = HermesApprovalDecision.Deny in allowedChoices
+    val showOnce = HermesApprovalDecision.Once in allowedChoices
+    val showSession = HermesApprovalDecision.Session in allowedChoices
+    val showAlways = HermesApprovalDecision.Always in allowedChoices
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -92,7 +102,10 @@ fun HermesDangerApprovalCard(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
                         color = extended.dangerApproval,
@@ -101,6 +114,8 @@ fun HermesDangerApprovalCard(
                         Text(
                             text = riskBadge,
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
@@ -143,77 +158,145 @@ fun HermesDangerApprovalCard(
                 }
             }
 
+            if (showDeny || showOnce) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showDeny) {
+                        Button(
+                            onClick = {
+                                armedAlwaysAllow = false
+                                onDecision(HermesApprovalDecision.Deny)
+                            },
+                            enabled = !isSubmitting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = extended.dangerApproval,
+                                contentColor = extended.onDangerApproval,
+                            ),
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_deny),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (showOnce) {
+                        FilledTonalButton(
+                            onClick = {
+                                armedAlwaysAllow = false
+                                onDecision(HermesApprovalDecision.Once)
+                            },
+                            enabled = !isSubmitting,
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_once),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val showScopeRow = showSession || (showAlways && !armedAlwaysAllow)
+            if (showScopeRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showSession) {
+                        OutlinedButton(
+                            onClick = {
+                                armedAlwaysAllow = false
+                                onDecision(HermesApprovalDecision.Session)
+                            },
+                            enabled = !isSubmitting,
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_session),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (showAlways && !armedAlwaysAllow) {
+                        OutlinedButton(
+                            onClick = { armedAlwaysAllow = true },
+                            enabled = !isSubmitting,
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_always),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(
-                visible = armedAlwaysAllow,
+                visible = showAlways && armedAlwaysAllow,
                 enter = fadeIn(HermesMotion.fastEffectsSpec()),
                 exit = fadeOut(HermesMotion.fastEffectsSpec()),
             ) {
-                Text(
-                    text = stringResource(R.string.approval_always_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extended.dangerApproval,
-                )
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        armedAlwaysAllow = false
-                        onDecision(HermesApprovalDecision.Deny)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = extended.dangerApproval,
-                        contentColor = extended.onDangerApproval,
-                    ),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text(stringResource(R.string.approval_deny))
-                }
-
-                FilledTonalButton(
-                    onClick = {
-                        armedAlwaysAllow = false
-                        onDecision(HermesApprovalDecision.Once)
-                    },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text(stringResource(R.string.approval_once))
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        armedAlwaysAllow = false
-                        onDecision(HermesApprovalDecision.Session)
-                    },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Text(stringResource(R.string.approval_session))
-                }
-
-                TextButton(
-                    onClick = {
-                        if (armedAlwaysAllow) {
-                            armedAlwaysAllow = false
-                            onDecision(HermesApprovalDecision.Always)
-                        } else {
-                            armedAlwaysAllow = true
-                        }
-                    },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = stringResource(
-                            if (armedAlwaysAllow) {
-                                R.string.approval_always_confirm
-                            } else {
-                                R.string.approval_always
-                            },
-                        ),
-                        color = extended.onDangerApprovalContainer,
+                        text = stringResource(R.string.approval_always_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extended.dangerApproval,
                     )
+                    OutlinedButton(
+                        onClick = {
+                            armedAlwaysAllow = false
+                            onDecision(HermesApprovalDecision.Always)
+                        },
+                        enabled = !isSubmitting,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = extended.dangerApproval.copy(alpha = 0.14f),
+                            contentColor = extended.dangerApproval,
+                        ),
+                        border = BorderStroke(1.dp, extended.dangerApproval),
+                        contentPadding = buttonPadding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.approval_always_confirm),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

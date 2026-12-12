@@ -103,6 +103,7 @@ fun NodeDiagnosticsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
@@ -113,7 +114,12 @@ fun NodeDiagnosticsScreen(
                 },
                 title = {
                     Column {
-                        Text(stringResource(R.string.diagnostics_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.diagnostics_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = targetNode?.baseUrl.orEmpty(),
                             style = HermesTheme.codeTypography.telemetry,
@@ -127,11 +133,16 @@ fun NodeDiagnosticsScreen(
                     OutlinedButton(
                         onClick = onRunProbe,
                         enabled = !isRunning && targetNode != null,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
                             .padding(end = 12.dp)
                             .defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.diagnostics_run))
+                        Text(
+                            text = stringResource(R.string.diagnostics_run),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 },
             )
@@ -233,20 +244,29 @@ fun NodeDiagnosticsScreen(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Button(
                             onClick = onRunProbe,
                             enabled = !isRunning && targetNode != null,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text(stringResource(R.string.diagnostics_run))
+                            Text(
+                                text = stringResource(R.string.diagnostics_run),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                         if (showMockFallback) {
                             OutlinedButton(
                                 onClick = onSwitchToMock,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             ) {
-                                Text(stringResource(R.string.diagnostics_switch_mock))
+                                Text(
+                                    text = stringResource(R.string.diagnostics_switch_mock),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }

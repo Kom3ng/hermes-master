@@ -56,6 +56,7 @@ import moe.okay.hermes_master.core.model.ToolCallStep
 import moe.okay.hermes_master.core.network.ApprovalOutboundAction
 import moe.okay.hermes_master.core.network.HermesApprovalStateMachine
 import moe.okay.hermes_master.core.network.HermesRestClient
+import moe.okay.hermes_master.core.network.HermesRpcException
 import moe.okay.hermes_master.core.network.HermesStreamAssembler
 import moe.okay.hermes_master.core.network.HermesWebSocketClient
 import moe.okay.hermes_master.core.network.HostTerminalClient
@@ -404,15 +405,32 @@ class RealHermesClient(
                     if (!action.reason.isNullOrBlank()) put("reason", action.reason)
                 }
                 val sent = wsClient.replyServerRequestResult(action.rpcId, payload)
-                if (!sent) error("Failed to send approval reply")
+                if (!sent) {
+                    approvalStateMachine.revertToPending(approvalKey)
+                    throw IllegalStateException("Failed to send approval reply")
+                }
             }
 
             is ApprovalOutboundAction.RpcApprovalRespond -> {
-                wsClient.callRpc(
-                    method = "approval.respond",
-                    params = action.toStrictParams(),
-                    timeoutMs = moe.okay.hermes_master.core.network.HermesReconnectPolicy.APPROVAL_RESPOND_TIMEOUT_MS,
-                )
+                try {
+                    wsClient.callRpc(
+                        method = "approval.respond",
+                        params = action.toStrictParams(),
+                        timeoutMs = moe.okay.hermes_master.core.network.HermesReconnectPolicy.APPROVAL_RESPOND_TIMEOUT_MS,
+                    )
+                    approvalStateMachine.markPathBSettled(action.promptId)
+                    approvalStateMachine.markResolvedByKey(approvalKey)
+                } catch (rpcError: HermesRpcException) {
+                    if (isStaleApprovalRpcError(rpcError)) {
+                        approvalStateMachine.markCancelledByKey(approvalKey)
+                    } else {
+                        approvalStateMachine.revertToPending(approvalKey)
+                    }
+                    throw rpcError
+                } catch (t: Throwable) {
+                    approvalStateMachine.revertToPending(approvalKey)
+                    throw t
+                }
             }
         }
     }
@@ -1643,17 +1661,34 @@ class RealHermesClient(
     }
 
     private fun restorePendingRequestsFromSnapshot(sessionId: String, res: JsonObject) {
-        approvalStateMachine.restoreOpenRequests(sessionId, res["open_requests"] as? JsonArray)
-        val prompts = (res["prompts"] as? JsonArray) ?: return
-        val approvalPrompts = JsonArray(
-            prompts.mapNotNull { elem ->
-                val obj = elem as? JsonObject ?: return@mapNotNull null
-                if (obj.str("kind") == "approval") obj else null
-            },
-        )
-        if (approvalPrompts.isNotEmpty()) {
-            approvalStateMachine.restoreOpenRequests(sessionId, approvalPrompts)
+        val hasOpenRequests = res.containsKey("open_requests")
+        val hasPrompts = res.containsKey("prompts")
+        if (!hasOpenRequests && !hasPrompts) return
+
+        val activeKeys = LinkedHashSet<String>()
+        if (hasOpenRequests) {
+            approvalStateMachine.restoreOpenRequests(sessionId, res["open_requests"] as? JsonArray)
+                .forEach { activeKeys.add(it.key) }
         }
+        if (hasPrompts) {
+            val prompts = res["prompts"] as? JsonArray
+            val approvalPrompts = prompts?.let { array ->
+                JsonArray(
+                    array.mapNotNull { elem ->
+                        val obj = elem as? JsonObject ?: return@mapNotNull null
+                        if (obj.str("kind") == "approval") obj else null
+                    },
+                )
+            }
+            approvalStateMachine.restoreOpenRequests(sessionId, approvalPrompts)
+                .forEach { activeKeys.add(it.key) }
+        }
+        approvalStateMachine.reconcileSessionApprovals(sessionId, activeKeys)
+    }
+
+    private fun isStaleApprovalRpcError(error: HermesRpcException): Boolean {
+        if (error.code in setOf(4001, 4004, 4009)) return true
+        return STALE_APPROVAL_REGEX.containsMatchIn(error.message)
     }
 
     private fun latestEmptyPendingTurnId(sessionId: String): String? =
@@ -1781,6 +1816,8 @@ class RealHermesClient(
 
     companion object {
         private const val MAX_TERMINAL_BUFFER_CHARS = 64_000
+        private val STALE_APPROVAL_REGEX =
+            Regex("stale|expired|settled|not.?pending|not.?found|already", RegexOption.IGNORE_CASE)
         private val INBOX_TIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("MM-dd HH:mm")
         private val MACHINE_NOTICE_DISPLAY_KINDS = setOf(

@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -203,7 +204,14 @@ fun HermesAppShell(
                                 selected = selectedTab == tab,
                                 onClick = { HermesBackStackController.selectTab(backStack, tab) },
                                 icon = { TabIconWithBadge(tab = tab, unreadInboxCount = unreadInboxCount) },
-                                label = { Text(stringResource(tab.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }
@@ -260,7 +268,14 @@ fun HermesAppShell(
                                     selected = selectedTab == tab,
                                     onClick = { HermesBackStackController.selectTab(backStack, tab) },
                                     icon = { TabIconWithBadge(tab = tab, unreadInboxCount = unreadInboxCount) },
-                                    label = { Text(stringResource(tab.labelRes)) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     railExpanded = railExpanded,
                                 )
                             }
@@ -274,7 +289,14 @@ fun HermesAppShell(
                                         contentDescription = null,
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_settings)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_settings),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 railExpanded = railExpanded,
                             )
                         }

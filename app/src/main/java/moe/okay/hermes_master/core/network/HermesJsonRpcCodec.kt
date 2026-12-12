@@ -113,12 +113,14 @@ object HermesJsonRpcCodec {
                 val sessionId = (paramsObj["session_id"] as? JsonPrimitive)?.contentOrNull
                 val seq = (paramsObj["seq"] as? JsonPrimitive)?.longOrNull
                 val replayEpoch = (paramsObj["replay_epoch"] as? JsonPrimitive)?.contentOrNull
+                val executionGeneration = (paramsObj["execution_generation"] as? JsonPrimitive)?.longOrNull
                 val payloadObj = (paramsObj["payload"] as? JsonObject) ?: JsonObject(emptyMap())
                 return InboundFrame.Event(
                     type = type,
                     sessionId = sessionId,
                     seq = seq,
                     replayEpoch = replayEpoch,
+                    executionGeneration = executionGeneration,
                     payload = payloadObj,
                 )
             }
@@ -127,6 +129,7 @@ object HermesJsonRpcCodec {
                 sessionId = (paramsObj["session_id"] as? JsonPrimitive)?.contentOrNull,
                 seq = (paramsObj["seq"] as? JsonPrimitive)?.longOrNull,
                 replayEpoch = (paramsObj["replay_epoch"] as? JsonPrimitive)?.contentOrNull,
+                executionGeneration = (paramsObj["execution_generation"] as? JsonPrimitive)?.longOrNull,
                 payload = paramsObj,
             )
         }

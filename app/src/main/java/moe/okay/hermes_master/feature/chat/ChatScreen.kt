@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,8 +24,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -63,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +88,7 @@ import moe.okay.hermes_master.core.designsystem.components.HermesReconnectingBan
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionState
@@ -287,6 +292,7 @@ fun ChatScreen(
                             activeNode = uiState.activeNode,
                             useMockMode = uiState.useMockMode,
                             pendingApprovals = uiState.pendingApprovals,
+                            submittingApprovalKeys = uiState.submittingApprovalKeys,
                             tokenTotals = uiState.sessionTokenTotals,
                             onSelectNode = onSelectNode,
                             onToggleMockMode = onToggleMockMode,
@@ -415,6 +421,7 @@ private fun ChatDetailScaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 navigationIcon = {
                     if (showDrawerMenu) {
                         IconButton(onClick = onOpenDrawer) {
@@ -494,17 +501,32 @@ private fun ChatDetailScaffold(
                     modifier = Modifier.widthIn(max = 820.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    uiState.sessionPendingApprovals.forEach { approval ->
-                        HermesDangerApprovalCard(
-                            riskBadge = "${approval.risk.uppercase()} · ${approval.toolName}",
-                            title = stringResource(R.string.approval_title),
-                            rationale = approval.description.ifBlank {
-                                stringResource(R.string.approval_rationale)
-                            },
-                            commandPreview = approval.command.ifBlank { approval.filePath.orEmpty() },
-                            onDecision = { decision -> onApprovalDecision(approval.key, decision) },
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
+                    if (uiState.sessionPendingApprovals.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 340.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            uiState.sessionPendingApprovals.forEach { approval ->
+                                key(approval.key) {
+                                    HermesDangerApprovalCard(
+                                        riskBadge = "${approval.risk.uppercase()} · ${approval.toolName}",
+                                        title = stringResource(R.string.approval_title),
+                                        rationale = approval.description.ifBlank {
+                                            stringResource(R.string.approval_rationale)
+                                        },
+                                        commandPreview = approval.command.ifBlank { approval.filePath.orEmpty() },
+                                        onDecision = { decision -> onApprovalDecision(approval.key, decision) },
+                                        allowedChoices = approval.toAllowedDecisions(),
+                                        isSubmitting = approval.key in uiState.submittingApprovalKeys ||
+                                            approval.status == ApprovalStatus.SUBMITTED,
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     ChatComposerBar(
@@ -545,7 +567,7 @@ private fun ChatDetailScaffold(
                             status = uiState.connectionState.toBadgeStatus(),
                             detailText = uiState.connectionState.toBadgeDetail(),
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(MaterialTheme.shapes.small)
                                 .clickable(onClick = onOpenNodeSwitcher),
                         )
                     }
@@ -608,7 +630,11 @@ private fun ChatDetailScaffold(
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = onDismissNotice) {
-                                Text(stringResource(R.string.chat_slash_dismiss))
+                                Text(
+                                    text = stringResource(R.string.chat_slash_dismiss),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
@@ -728,6 +754,8 @@ private fun ChatDetailScaffold(
                                     FlowRow(
                                         modifier = Modifier.padding(top = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         AssistChip(
                                             onClick = { onSendPrompt("/status") },
@@ -834,7 +862,7 @@ private fun ChatMessageBubble(message: ChatMessage) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = stringResource(
@@ -846,6 +874,7 @@ private fun ChatMessageBubble(message: ChatMessage) {
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
+                        modifier = Modifier.weight(1f),
                     )
                     when (message.status) {
                         MessageStatus.STREAMING -> {

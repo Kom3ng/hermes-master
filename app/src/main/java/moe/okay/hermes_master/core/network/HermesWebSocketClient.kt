@@ -676,12 +676,14 @@ class HermesWebSocketClient(
         val sid = (obj["session_id"] as? JsonPrimitive)?.contentOrNull ?: fallbackSessionId
         val seq = (obj["seq"] as? JsonPrimitive)?.longOrNull
         val epoch = (obj["replay_epoch"] as? JsonPrimitive)?.contentOrNull ?: fallbackEpoch
+        val executionGeneration = (obj["execution_generation"] as? JsonPrimitive)?.longOrNull
         val payload = (obj["payload"] as? JsonObject) ?: JsonObject(emptyMap())
         return InboundFrame.Event(
             type = type,
             sessionId = sid,
             seq = seq,
             replayEpoch = epoch,
+            executionGeneration = executionGeneration,
             payload = payload,
         )
     }

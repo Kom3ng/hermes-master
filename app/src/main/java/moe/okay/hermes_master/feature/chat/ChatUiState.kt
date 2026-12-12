@@ -4,6 +4,7 @@ import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.designsystem.components.HermesConnectionStatus
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
@@ -64,6 +65,31 @@ fun HermesApprovalDecision.toApprovalChoice(): ApprovalChoice = when (this) {
     HermesApprovalDecision.Once -> ApprovalChoice.ONCE
     HermesApprovalDecision.Session -> ApprovalChoice.SESSION
     HermesApprovalDecision.Always -> ApprovalChoice.ALWAYS
+}
+
+fun PendingApproval.isActionable(): Boolean =
+    status == ApprovalStatus.PENDING || status == ApprovalStatus.SUBMITTED
+
+fun PendingApproval.toAllowedDecisions(): Set<HermesApprovalDecision> {
+    val allowed = LinkedHashSet<HermesApprovalDecision>()
+    val wireChoices = choices.ifEmpty {
+        listOf(ApprovalChoice.ONCE, ApprovalChoice.SESSION, ApprovalChoice.ALWAYS, ApprovalChoice.DENY)
+    }
+    for (choice in wireChoices) {
+        when (choice) {
+            ApprovalChoice.DENY -> allowed.add(HermesApprovalDecision.Deny)
+            ApprovalChoice.ONCE -> allowed.add(HermesApprovalDecision.Once)
+            ApprovalChoice.SESSION -> if (allowSession && !smartDenied) {
+                allowed.add(HermesApprovalDecision.Session)
+            }
+            ApprovalChoice.ALWAYS -> if (allowPermanent && !smartDenied) {
+                allowed.add(HermesApprovalDecision.Always)
+            }
+        }
+    }
+    return allowed.ifEmpty {
+        setOf(HermesApprovalDecision.Deny, HermesApprovalDecision.Once)
+    }
 }
 
 fun List<ChatMessage>.hasStreamingTurn(): Boolean =

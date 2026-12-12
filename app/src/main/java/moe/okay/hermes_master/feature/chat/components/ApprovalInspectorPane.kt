@@ -30,10 +30,12 @@ import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalC
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.PendingApproval
 import moe.okay.hermes_master.core.model.TokenUsage
+import moe.okay.hermes_master.feature.chat.toAllowedDecisions
 import moe.okay.hermes_master.feature.chat.toBadgeDetail
 import moe.okay.hermes_master.feature.chat.toBadgeStatus
 
@@ -50,6 +52,7 @@ fun ApprovalInspectorPane(
     onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    submittingApprovalKeys: Set<String> = emptySet(),
     showMockToggle: Boolean = BuildConfig.DEBUG,
 ) {
     LazyColumn(
@@ -97,6 +100,9 @@ fun ApprovalInspectorPane(
                             Icon(imageVector = HermesIcons.Diagnostics, contentDescription = null)
                             Text(
                                 text = stringResource(R.string.error_diagnose_action),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = 8.dp),
                             )
                         }
@@ -137,6 +143,9 @@ fun ApprovalInspectorPane(
                     },
                     commandPreview = approval.command.ifBlank { approval.filePath.orEmpty() },
                     onDecision = { choice -> onApprovalDecision(approval.key, choice) },
+                    allowedChoices = approval.toAllowedDecisions(),
+                    isSubmitting = approval.key in submittingApprovalKeys ||
+                        approval.status == ApprovalStatus.SUBMITTED,
                 )
             }
         }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -149,6 +150,7 @@ fun TerminalScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
                         Text(
@@ -292,29 +294,45 @@ fun TerminalScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val keyButtonPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     FilledTonalButton(
                         onClick = onCtrlC,
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         ),
+                        contentPadding = keyButtonPadding,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.terminal_key_ctrl_c))
+                        Text(
+                            text = stringResource(R.string.terminal_key_ctrl_c),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     OutlinedButton(
                         onClick = onTab,
+                        contentPadding = keyButtonPadding,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.terminal_key_tab))
+                        Text(
+                            text = stringResource(R.string.terminal_key_tab),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     OutlinedButton(
                         onClick = onEsc,
+                        contentPadding = keyButtonPadding,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.terminal_key_esc))
+                        Text(
+                            text = stringResource(R.string.terminal_key_esc),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
 
                     IconButton(
@@ -371,6 +389,7 @@ fun TerminalScreen(
 
                     OutlinedButton(
                         onClick = onClearViewport,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(
@@ -380,6 +399,8 @@ fun TerminalScreen(
                         )
                         Text(
                             text = stringResource(R.string.terminal_key_clear),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(start = 6.dp),
                         )
                     }
@@ -389,13 +410,20 @@ fun TerminalScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     OutlinedTextField(
                         state = commandState,
                         textStyle = HermesTheme.codeTypography.inlineCode,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         label = { Text(stringResource(R.string.terminal_command_label)) },
-                        placeholder = { Text(stringResource(R.string.terminal_command_placeholder)) },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.terminal_command_placeholder),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Ascii,
                             imeAction = ImeAction.Send,
@@ -414,9 +442,16 @@ fun TerminalScreen(
                             commandState.clearText()
                             onSubmitCommand(cmd)
                         },
-                        modifier = Modifier.defaultMinSize(minHeight = 52.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .defaultMinSize(minHeight = 56.dp),
                     ) {
-                        Text(stringResource(R.string.terminal_execute))
+                        Text(
+                            text = stringResource(R.string.terminal_execute),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -511,7 +546,7 @@ private fun TrackedProcessesPanel(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -524,13 +559,20 @@ private fun TrackedProcessesPanel(
                                     },
                                     style = HermesTheme.codeTypography.telemetry,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 if (proc.running) {
                                     OutlinedButton(
                                         onClick = { onKillProcess(proc.processId) },
                                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                     ) {
-                                        Text(stringResource(R.string.terminal_process_kill))
+                                        Text(
+                                            text = stringResource(R.string.terminal_process_kill),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
                                     }
                                 }
                             }

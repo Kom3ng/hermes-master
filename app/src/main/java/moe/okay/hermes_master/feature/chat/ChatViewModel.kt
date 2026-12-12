@@ -75,7 +75,8 @@ class ChatViewModel(
             emptyList()
         }
         val activeSession = snap.sessions.firstOrNull { it.sessionId == resolvedSessionId }
-        val sessionApprovals = snap.pendingApprovals.filter {
+        val activeApprovals = snap.pendingApprovals.filter { it.isActionable() }
+        val sessionApprovals = activeApprovals.filter {
             resolvedSessionId == null || it.sessionId == resolvedSessionId || it.sessionId.isBlank()
         }
         val suggestions = if (local.slashSuggestions.isNotEmpty() || local.showSlashPalette) {
@@ -93,7 +94,7 @@ class ChatViewModel(
             activeSessionId = resolvedSessionId,
             activeSession = activeSession,
             messages = messages,
-            pendingApprovals = snap.pendingApprovals,
+            pendingApprovals = activeApprovals,
             sessionPendingApprovals = sessionApprovals,
             slashCommands = snap.slashCommands,
             slashSuggestions = suggestions,

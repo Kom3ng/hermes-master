@@ -175,9 +175,15 @@ fun SkillsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
-                        Text(stringResource(R.string.skills_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.skills_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = stringResource(R.string.skills_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -217,6 +223,7 @@ fun SkillsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 ToggleButton(
                     checked = uiState.section == SkillsSection.SKILLS,
@@ -230,6 +237,8 @@ fun SkillsScreen(
                     )
                     Text(
                         text = stringResource(R.string.skills_tab_catalog, uiState.allSkills.size),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -245,6 +254,8 @@ fun SkillsScreen(
                     )
                     Text(
                         text = stringResource(R.string.skills_tab_memory),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -387,6 +398,7 @@ private fun SkillsCatalogListPane(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
                             selected = uiState.selectedCategory == null,
@@ -494,7 +506,7 @@ private fun SkillCatalogCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -517,6 +529,7 @@ private fun SkillCatalogCard(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 ToggleButton(
                     checked = skill.enabled,
@@ -525,9 +538,11 @@ private fun SkillCatalogCard(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        stringResource(
+                        text = stringResource(
                             if (skill.enabled) R.string.skills_enabled else R.string.skills_disabled,
                         ),
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 ToggleButton(
@@ -545,6 +560,8 @@ private fun SkillCatalogCard(
                         text = stringResource(
                             if (skill.locked) R.string.skills_locked else R.string.skills_unlocked,
                         ),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -624,7 +641,7 @@ private fun SkillDetailPane(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -645,6 +662,7 @@ private fun SkillDetailPane(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Button(
                 onClick = { onAskAboutSkill(askPrompt) },
@@ -657,6 +675,8 @@ private fun SkillDetailPane(
                 )
                 Text(
                     text = stringResource(R.string.skills_ask_in_chat),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
@@ -667,7 +687,11 @@ private fun SkillDetailPane(
                 enabled = !busy && !skill.locked,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.skills_toggle_enable))
+                Text(
+                    text = stringResource(R.string.skills_toggle_enable),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
 
             ToggleButton(
@@ -676,7 +700,11 @@ private fun SkillDetailPane(
                 enabled = !busy,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.skills_toggle_lock))
+                Text(
+                    text = stringResource(R.string.skills_toggle_lock),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
 
@@ -755,6 +783,7 @@ private fun MemoryEditorWorkspace(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 MemoryKind.entries.forEach { kind ->
                     FilterChip(
@@ -776,13 +805,16 @@ private fun MemoryEditorWorkspace(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = provenancePath,
                     style = HermesTheme.codeTypography.telemetry,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (isDirty) {
                     Surface(
@@ -793,6 +825,8 @@ private fun MemoryEditorWorkspace(
                         Text(
                             text = stringResource(R.string.skills_memory_unsaved),
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -815,6 +849,7 @@ private fun MemoryEditorWorkspace(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     onClick = {
@@ -830,6 +865,8 @@ private fun MemoryEditorWorkspace(
                     )
                     Text(
                         text = stringResource(R.string.skills_memory_save),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
@@ -841,7 +878,11 @@ private fun MemoryEditorWorkspace(
                     enabled = !isSaving && isDirty,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text(stringResource(R.string.skills_memory_reset))
+                    Text(
+                        text = stringResource(R.string.skills_memory_reset),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }

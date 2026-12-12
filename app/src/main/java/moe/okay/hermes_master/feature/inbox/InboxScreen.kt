@@ -177,9 +177,15 @@ fun InboxScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
-                        Text(stringResource(R.string.inbox_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.inbox_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = stringResource(R.string.inbox_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -200,6 +206,8 @@ fun InboxScreen(
                             Text(
                                 text = stringResource(R.string.inbox_unread_pill, uiState.unreadCount),
                                 style = HermesTheme.codeTypography.telemetry,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -334,6 +342,7 @@ private fun InboxFeedPane(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 FilterChip(
                     selected = uiState.filter == InboxFilter.ALL,
@@ -460,7 +469,7 @@ private fun InboxDigestCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -481,21 +490,29 @@ private fun InboxDigestCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = item.deliveredAt,
                     style = HermesTheme.codeTypography.telemetry,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 if (showQuickPromote) {
                     Button(
                         onClick = onQuickPromote,
                         enabled = !item.running && !promoting,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.inbox_continue_in_chat))
+                        Text(
+                            text = stringResource(R.string.inbox_continue_in_chat),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -581,7 +598,7 @@ private fun CronJobRow(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
@@ -636,6 +653,7 @@ private fun CronJobRow(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 ToggleButton(
                     checked = job.paused,
@@ -652,6 +670,8 @@ private fun CronJobRow(
                         text = stringResource(
                             if (job.paused) R.string.inbox_cron_resume else R.string.inbox_cron_pause,
                         ),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -668,6 +688,8 @@ private fun CronJobRow(
                     )
                     Text(
                         text = stringResource(R.string.inbox_cron_trigger),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
@@ -715,7 +737,7 @@ private fun InboxDetailPane(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
@@ -779,6 +801,7 @@ private fun InboxDetailPane(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Button(
                 onClick = {
@@ -795,6 +818,8 @@ private fun InboxDetailPane(
                 )
                 Text(
                     text = stringResource(R.string.inbox_continue_in_chat),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
@@ -813,6 +838,8 @@ private fun InboxDetailPane(
                     text = stringResource(
                         if (item.unread) R.string.inbox_mark_read else R.string.inbox_mark_unread,
                     ),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }

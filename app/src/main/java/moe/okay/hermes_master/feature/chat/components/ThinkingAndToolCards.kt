@@ -207,6 +207,8 @@ fun ToolCallStepCard(
                         text = String.format(Locale.US, "%.2fs", step.durationSeconds),
                         style = HermesTheme.codeTypography.telemetry,
                         color = extended.onToolCallContainer.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -218,6 +220,8 @@ fun ToolCallStepCard(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }

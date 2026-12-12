@@ -169,9 +169,15 @@ fun McpScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
-                        Text(stringResource(R.string.mcp_title), style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.mcp_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             text = stringResource(R.string.mcp_subtitle),
                             style = MaterialTheme.typography.bodySmall,
@@ -376,11 +382,16 @@ private fun McpServerCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = server.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = server.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         text = "${server.transport} · ${server.endpointOrCommand}",
                         style = HermesTheme.codeTypography.telemetry,
@@ -394,29 +405,35 @@ private fun McpServerCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.mcp_tools_count, activeTools, server.tools.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
 
                 val switchDescription = stringResource(R.string.mcp_server_toggle)
-                FlowRow(
+                Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
                         onClick = onTest,
                         enabled = !isTesting && server.enabled,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Text(
-                            stringResource(
+                            text = stringResource(
                                 if (isTesting) R.string.mcp_testing_probe else R.string.mcp_test_probe,
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     Switch(
@@ -547,7 +564,7 @@ private fun McpServerDetailPane(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -567,7 +584,8 @@ private fun McpServerDetailPane(
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Button(
                 onClick = { onTestServer(server.name) },
@@ -581,6 +599,8 @@ private fun McpServerDetailPane(
                 )
                 Text(
                     text = stringResource(if (isTesting) R.string.mcp_testing_probe else R.string.mcp_test_probe),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
@@ -601,6 +621,8 @@ private fun McpServerDetailPane(
                 Text(
                     text = stringResource(R.string.mcp_server_toggle),
                     style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 Switch(
                     checked = server.enabled,
@@ -668,6 +690,7 @@ private fun McpServerDetailPane(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Button(
                             onClick = {
@@ -687,6 +710,8 @@ private fun McpServerDetailPane(
                             )
                             Text(
                                 text = stringResource(R.string.mcp_oauth_authorize),
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(start = 6.dp),
                             )
                         }
@@ -698,7 +723,11 @@ private fun McpServerDetailPane(
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
-                            Text(stringResource(R.string.common_copy_url))
+                            Text(
+                                text = stringResource(R.string.common_copy_url),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -742,12 +771,16 @@ private fun McpServerDetailPane(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = tool.name,
                                     style = HermesTheme.codeTypography.inlineCode,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (tool.readOnly) {
                                     Surface(
@@ -758,6 +791,8 @@ private fun McpServerDetailPane(
                                         Text(
                                             text = stringResource(R.string.mcp_tool_readonly),
                                             style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }

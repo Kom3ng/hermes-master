@@ -26,6 +26,7 @@ sealed interface InboundFrame {
         val sessionId: String? = null,
         val seq: Long? = null,
         val replayEpoch: String? = null,
+        val executionGeneration: Long? = null,
         val payload: JsonObject = JsonObject(emptyMap()),
     ) : InboundFrame
 

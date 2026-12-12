@@ -8,14 +8,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
@@ -251,6 +249,22 @@ private fun MarkdownTableCard(
     rows: List<List<String>>,
     inlineCodeFontFamily: FontFamily,
 ) {
+    val columnCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
+    val columnWidths = remember(headers, rows, columnCount) {
+        List(columnCount) { colIdx ->
+            val maxUnits = maxOf(
+                estimateDisplayUnits(headers.getOrNull(colIdx).orEmpty()),
+                rows.maxOfOrNull { row -> estimateDisplayUnits(row.getOrNull(colIdx).orEmpty()) } ?: 0,
+            )
+            (maxUnits * 9 + 24).coerceIn(104, 220).dp
+        }
+    }
+    val columnSpacing = 16.dp
+    val horizontalPadding = 24.dp
+    val totalTableWidth = columnWidths.fold(0.dp) { acc, w -> acc + w } +
+        columnSpacing * (columnCount - 1).coerceAtLeast(0) +
+        horizontalPadding
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
@@ -264,11 +278,14 @@ private fun MarkdownTableCard(
         ) {
             Row(
                 modifier = Modifier
+                    .width(totalTableWidth)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(vertical = 10.dp, horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(columnSpacing),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                headers.forEach { header ->
+                for (colIdx in 0 until columnCount) {
+                    val header = headers.getOrNull(colIdx).orEmpty()
                     Text(
                         text = buildInlineAnnotatedString(
                             text = header,
@@ -277,13 +294,16 @@ private fun MarkdownTableCard(
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.widthIn(min = 96.dp, max = 220.dp),
+                        modifier = Modifier.width(columnWidths[colIdx]),
                     )
                 }
             }
 
             rows.forEachIndexed { rowIdx, row ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(
+                    modifier = Modifier.width(totalTableWidth),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
                 val rowBg = if (rowIdx % 2 == 1) {
                     MaterialTheme.colorScheme.surfaceContainerLow
                 } else {
@@ -291,12 +311,14 @@ private fun MarkdownTableCard(
                 }
                 Row(
                     modifier = Modifier
-                        .width(IntrinsicSize.Max)
+                        .width(totalTableWidth)
                         .background(rowBg)
                         .padding(vertical = 8.dp, horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(columnSpacing),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    row.forEach { cell ->
+                    for (colIdx in 0 until columnCount) {
+                        val cell = row.getOrNull(colIdx).orEmpty()
                         Text(
                             text = buildInlineAnnotatedString(
                                 text = cell,
@@ -305,13 +327,21 @@ private fun MarkdownTableCard(
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.widthIn(min = 96.dp, max = 220.dp),
+                            modifier = Modifier.width(columnWidths[colIdx]),
                         )
                     }
                 }
             }
         }
     }
+}
+
+private fun estimateDisplayUnits(text: String): Int {
+    var units = 0
+    for (ch in text.trim()) {
+        units += if (ch.code >= 0x2E80) 2 else 1
+    }
+    return units
 }
 
 private fun buildInlineAnnotatedString(

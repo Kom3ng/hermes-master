@@ -89,7 +89,11 @@ fun ChatComposerBar(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         TextButton(onClick = onDismissSlashPalette) {
-                            Text(stringResource(R.string.chat_slash_dismiss))
+                            Text(
+                                text = stringResource(R.string.chat_slash_dismiss),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
 
@@ -149,10 +153,18 @@ fun ChatComposerBar(
         ) {
             OutlinedTextField(
                 state = textFieldState,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 4.dp),
                 shape = MaterialTheme.shapes.large,
                 lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 4),
-                placeholder = { Text(stringResource(R.string.composer_placeholder)) },
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.composer_placeholder),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
 
             HermesComposerFloatingToolbar(

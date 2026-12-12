@@ -36,7 +36,7 @@ fun HermesComposerFloatingToolbar(
         expanded = expanded,
         modifier = modifier,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         scrollBehavior = scrollBehavior,
         shape = MaterialTheme.shapes.large,
         leadingContent = leadingContent,

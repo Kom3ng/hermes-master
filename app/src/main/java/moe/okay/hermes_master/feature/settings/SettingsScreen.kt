@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
@@ -231,6 +232,7 @@ fun SettingsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(
@@ -281,19 +283,21 @@ fun SettingsScreen(
                             status = uiState.connectionState.toBadgeStatus(),
                             detailText = uiState.connectionState.toBadgeDetail(),
                         )
-                        FlowRow(
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = stringResource(R.string.settings_nodes_section),
                                 style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.semantics { heading() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { heading() },
                             )
                             Button(
                                 onClick = onOpenNewNodeEditor,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             ) {
                                 Icon(
@@ -303,6 +307,9 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = stringResource(R.string.settings_add_node),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(start = 6.dp),
                                 )
                             }
@@ -370,21 +377,30 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                         ) {
                             OutlinedTextField(
                                 state = profileState,
                                 label = { Text(stringResource(R.string.settings_node_profile_label)) },
                                 textStyle = HermesTheme.codeTypography.inlineCode,
+                                lineLimits = TextFieldLineLimits.SingleLine,
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedButton(
                                 onClick = {
                                     onApplyProfile(profileState.text.toString(), appliedMsg)
                                 },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .defaultMinSize(minHeight = 56.dp),
                             ) {
-                                Text(stringResource(R.string.settings_profile_apply))
+                                Text(
+                                    text = stringResource(R.string.settings_profile_apply),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -401,6 +417,7 @@ fun SettingsScreen(
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             ToggleButton(
                                 checked = themeMode == HermesThemeMode.System,
@@ -408,21 +425,39 @@ fun SettingsScreen(
                                     if (it) onThemeModeChange(HermesThemeMode.System.name)
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.theme_mode_system)) }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.theme_mode_system),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             ToggleButton(
                                 checked = themeMode == HermesThemeMode.Light,
                                 onCheckedChange = {
                                     if (it) onThemeModeChange(HermesThemeMode.Light.name)
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.theme_mode_light)) }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.theme_mode_light),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             ToggleButton(
                                 checked = themeMode == HermesThemeMode.Dark,
                                 onCheckedChange = {
                                     if (it) onThemeModeChange(HermesThemeMode.Dark.name)
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.theme_mode_dark)) }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.theme_mode_dark),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
 
                         Surface(
@@ -523,6 +558,9 @@ fun SettingsScreen(
                             Icon(imageVector = HermesIcons.Diagnostics, contentDescription = null)
                             Text(
                                 text = stringResource(R.string.settings_open_diagnostics),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = 8.dp),
                             )
                         }
@@ -536,6 +574,9 @@ fun SettingsScreen(
                                 Icon(imageVector = HermesIcons.Palette, contentDescription = null)
                                 Text(
                                     text = stringResource(R.string.settings_open_gallery),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(start = 8.dp),
                                 )
                             }
@@ -655,76 +696,79 @@ private fun GatewayNodeManagementRow(
                 }
             }
 
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = if (hasStoredSecret) {
+                    HermesTheme.extendedColors.successContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (hasStoredSecret) {
+                    HermesTheme.extendedColors.onSuccessContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (hasStoredSecret) HermesIcons.VerifiedUser else HermesIcons.VaultKey,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (hasStoredSecret) {
+                                R.string.settings_node_vault_encrypted
+                            } else {
+                                R.string.settings_node_vault_empty
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = MaterialTheme.shapes.extraSmall,
-                    color = if (hasStoredSecret) {
-                        HermesTheme.extendedColors.successContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    contentColor = if (hasStoredSecret) {
-                        HermesTheme.extendedColors.onSuccessContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                OutlinedButton(
+                    onClick = onDiagnose,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = stringResource(R.string.settings_node_diagnose),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (!isBuiltInMock) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(
-                            imageVector = if (hasStoredSecret) HermesIcons.VerifiedUser else HermesIcons.VaultKey,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = stringResource(
-                                if (hasStoredSecret) {
-                                    R.string.settings_node_vault_encrypted
-                                } else {
-                                    R.string.settings_node_vault_empty
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
+                            imageVector = HermesIcons.Edit,
+                            contentDescription = stringResource(R.string.common_edit),
                         )
                     }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onDiagnose,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.settings_node_diagnose))
-                    }
-                    if (!isBuiltInMock) {
-                        IconButton(
-                            onClick = onEdit,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = HermesIcons.Edit,
-                                contentDescription = stringResource(R.string.common_edit),
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = HermesIcons.Delete,
-                                contentDescription = stringResource(R.string.common_delete),
-                            )
-                        }
+                        Icon(
+                            imageVector = HermesIcons.Delete,
+                            contentDescription = stringResource(R.string.common_delete),
+                        )
                     }
                 }
             }
@@ -1046,34 +1090,51 @@ private fun CodeTypographySettingsSection(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             ToggleButton(
                 checked = selectedPreset == CodeFontPreset.IOSEVKA,
                 onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.IOSEVKA) },
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.settings_code_font_preset_iosevka))
+                Text(
+                    text = stringResource(R.string.settings_code_font_preset_iosevka),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             ToggleButton(
                 checked = selectedPreset == CodeFontPreset.JETBRAINS_MONO,
                 onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.JETBRAINS_MONO) },
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.settings_code_font_preset_jetbrains))
+                Text(
+                    text = stringResource(R.string.settings_code_font_preset_jetbrains),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             ToggleButton(
                 checked = selectedPreset == CodeFontPreset.SOURCE_CODE_PRO,
                 onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.SOURCE_CODE_PRO) },
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.settings_code_font_preset_source_code_pro))
+                Text(
+                    text = stringResource(R.string.settings_code_font_preset_source_code_pro),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             ToggleButton(
                 checked = selectedPreset == CodeFontPreset.SYSTEM_MONOSPACE,
                 onCheckedChange = { if (it) onSelectPreset(CodeFontPreset.SYSTEM_MONOSPACE) },
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.settings_code_font_preset_system))
+                Text(
+                    text = stringResource(R.string.settings_code_font_preset_system),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
             if (!customFontPath.isNullOrBlank()) {
                 ToggleButton(
@@ -1082,10 +1143,13 @@ private fun CodeTypographySettingsSection(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        stringResource(
+                        text = stringResource(
                             R.string.settings_code_font_preset_custom,
                             customFontName ?: "Custom Font",
                         ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1094,6 +1158,7 @@ private fun CodeTypographySettingsSection(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(
                 onClick = onImportCustomFont,
@@ -1106,6 +1171,9 @@ private fun CodeTypographySettingsSection(
                 )
                 Text(
                     text = stringResource(R.string.settings_code_font_import),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
@@ -1121,6 +1189,8 @@ private fun CodeTypographySettingsSection(
                     )
                     Text(
                         text = stringResource(R.string.settings_code_font_remove),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }

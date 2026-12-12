@@ -94,7 +94,7 @@ class HermesApprovalStateMachine(
             "approval.request" -> {
                 val sid = event.sessionId ?: payload.str("session_id") ?: return null
                 val promptId = payload.str("prompt_id") ?: payload.str("request_id") ?: return null
-                val gen = payload.long("execution_generation") ?: 0L
+                val gen = payload.long("execution_generation") ?: event.executionGeneration ?: 0L
                 val created = nowMs()
                 val timeout = payload.long("timeout_s")?.times(1_000L) ?: timeoutMs
                 val choices = parseChoices(payload["choices"] as? JsonArray)
@@ -141,31 +141,43 @@ class HermesApprovalStateMachine(
         }
     }
 
-    fun restoreOpenRequests(sessionIdFallback: String? = null, openRequests: JsonArray?) {
-        if (openRequests == null) return
+    fun restoreOpenRequests(sessionIdFallback: String? = null, openRequests: JsonArray?): List<PendingApproval> {
+        if (openRequests == null) return emptyList()
+        val restored = mutableListOf<PendingApproval>()
         openRequests.forEach { element ->
             val obj = element as? JsonObject ?: return@forEach
-            val sid = obj.str("session_id") ?: sessionIdFallback ?: return@forEach
-            val promptId = obj.str("prompt_id")
-            val requestId = obj.str("request_id")
-            val rpcId = obj.str("id")
-            val created = nowMs()
-            val choices = parseChoices(obj["choices"] as? JsonArray)
+            val method = obj.str("method")
+            if (method != null && method != "approval") return@forEach
+            val body = (obj["params"] as? JsonObject) ?: obj
+            if (body.str("kind") == "clarify") return@forEach
 
-            val item = if (promptId != null && obj.long("execution_generation") != null) {
+            val sid = body.str("session_id") ?: obj.str("session_id") ?: sessionIdFallback ?: return@forEach
+            val promptId = body.str("prompt_id") ?: obj.str("prompt_id")
+            val requestId = body.str("request_id") ?: obj.str("request_id")
+            val rpcId = obj.str("id") ?: body.str("id")
+            val gen = body.long("execution_generation") ?: obj.long("execution_generation")
+            val created = nowMs()
+            val choices = parseChoices(body["choices"] as? JsonArray)
+
+            val item = if (promptId != null && gen != null) {
                 PendingApproval(
                     key = "pathB:$promptId",
                     path = ApprovalPath.PATH_B_CANONICAL_EVENT,
                     sessionId = sid,
                     promptId = promptId,
-                    executionGeneration = obj.long("execution_generation") ?: 0L,
-                    toolName = obj.str("tool_name") ?: "shell",
-                    kind = obj.str("kind") ?: "command",
-                    command = obj.str("command").orEmpty(),
-                    description = obj.str("description").orEmpty(),
+                    executionGeneration = gen,
+                    toolName = body.str("tool_name") ?: "shell",
+                    kind = body.str("kind") ?: "command",
+                    command = body.str("command").orEmpty(),
+                    description = body.str("description").orEmpty(),
+                    host = body.str("host"),
+                    filePath = body.str("path"),
+                    access = body.str("access"),
+                    risk = body.str("risk") ?: "high",
                     choices = choices,
-                    allowSession = ApprovalChoice.SESSION in choices,
-                    allowPermanent = ApprovalChoice.ALWAYS in choices,
+                    allowSession = body.bool("allow_session") ?: (ApprovalChoice.SESSION in choices),
+                    allowPermanent = body.bool("allow_permanent") ?: (ApprovalChoice.ALWAYS in choices),
+                    smartDenied = body.bool("smart_denied") ?: false,
                     createdAtMs = created,
                     deadlineAtMs = created + timeoutMs,
                 )
@@ -177,19 +189,26 @@ class HermesApprovalStateMachine(
                     sessionId = sid,
                     requestId = effectiveReqId,
                     serverRpcId = rpcId ?: effectiveReqId,
-                    toolName = obj.str("tool_name") ?: "shell",
-                    kind = obj.str("kind") ?: "command",
-                    command = obj.str("command").orEmpty(),
-                    description = obj.str("description").orEmpty(),
+                    toolName = body.str("tool_name") ?: "shell",
+                    kind = body.str("kind") ?: "command",
+                    command = body.str("command").orEmpty(),
+                    description = body.str("description").orEmpty(),
+                    host = body.str("host"),
+                    filePath = body.str("path"),
+                    access = body.str("access"),
+                    risk = body.str("risk") ?: "high",
                     choices = choices,
-                    allowSession = obj.bool("allow_session") ?: (ApprovalChoice.SESSION in choices),
-                    allowPermanent = obj.bool("allow_permanent") ?: (ApprovalChoice.ALWAYS in choices),
+                    allowSession = body.bool("allow_session") ?: (ApprovalChoice.SESSION in choices),
+                    allowPermanent = body.bool("allow_permanent") ?: (ApprovalChoice.ALWAYS in choices),
+                    smartDenied = body.bool("smart_denied") ?: false,
                     createdAtMs = created,
                     deadlineAtMs = created + timeoutMs,
                 )
             }
             upsertApproval(item)
+            restored.add(item)
         }
+        return restored
     }
 
     fun buildDecisionAction(
@@ -244,6 +263,55 @@ class HermesApprovalStateMachine(
         markStatus(promptId = promptId, requestId = null, newStatus = ApprovalStatus.RESOLVED)
     }
 
+    fun revertToPending(approvalKey: String) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { item ->
+                    if (item.key == approvalKey &&
+                        (item.status == ApprovalStatus.SUBMITTED || item.status == ApprovalStatus.RESOLVED)
+                    ) {
+                        item.copy(status = ApprovalStatus.PENDING)
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    fun markResolvedByKey(approvalKey: String) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { if (it.key == approvalKey) it.copy(status = ApprovalStatus.RESOLVED) else it }
+            }
+        }
+    }
+
+    fun markCancelledByKey(approvalKey: String) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { if (it.key == approvalKey) it.copy(status = ApprovalStatus.CANCELLED) else it }
+            }
+        }
+    }
+
+    fun reconcileSessionApprovals(sessionId: String, activeKeys: Set<String>) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { item ->
+                    if (item.sessionId == sessionId &&
+                        item.status == ApprovalStatus.PENDING &&
+                        item.key !in activeKeys
+                    ) {
+                        item.copy(status = ApprovalStatus.CANCELLED)
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
     fun sweepExpired(): List<PendingApproval> {
         val currentMs = nowMs()
         val expired = mutableListOf<PendingApproval>()
@@ -292,8 +360,12 @@ class HermesApprovalStateMachine(
         synchronized(lock) {
             _approvals.update { list ->
                 list.map { item ->
-                    val matchesPrompt = promptId != null && item.promptId == promptId
-                    val matchesReq = requestId != null && (item.requestId == requestId || item.serverRpcId == requestId)
+                    val matchesPrompt = promptId != null && (item.promptId == promptId || item.requestId == promptId)
+                    val matchesReq = requestId != null && (
+                        item.requestId == requestId ||
+                            item.serverRpcId == requestId ||
+                            item.promptId == requestId
+                        )
                     if (matchesPrompt || matchesReq) {
                         item.copy(status = newStatus)
                     } else {

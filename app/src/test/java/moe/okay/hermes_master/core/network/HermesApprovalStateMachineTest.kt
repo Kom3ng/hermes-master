@@ -145,4 +145,87 @@ class HermesApprovalStateMachineTest {
             sm.approvals.value.first { it.key == "pathA:req-cancel" }.status,
         )
     }
+
+    @Test
+    fun restoreOpenRequests_unwrapsNestedParamsAndSkipsNonApproval(): Unit {
+        val sm = HermesApprovalStateMachine(nowMs = { 5_000L })
+        val restored = sm.restoreOpenRequests(
+            sessionIdFallback = "s-resume",
+            openRequests = buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("id", "srq-clarify-1")
+                        put("method", "clarify")
+                        put(
+                            "params",
+                            buildJsonObject {
+                                put("session_id", "s-resume")
+                                put("question", "Which env?")
+                            },
+                        )
+                    },
+                )
+                add(
+                    buildJsonObject {
+                        put("id", "srq-appr-nested")
+                        put("method", "approval")
+                        put(
+                            "params",
+                            buildJsonObject {
+                                put("session_id", "s-resume")
+                                put("request_id", "req-nested")
+                                put("tool_name", "terminal")
+                                put("command", "systemctl restart caddy")
+                                put("description", "Restart reverse proxy")
+                                put(
+                                    "choices",
+                                    buildJsonArray {
+                                        add(JsonPrimitive("once"))
+                                        add(JsonPrimitive("deny"))
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        )
+
+        assertEquals(1, restored.size)
+        val item = sm.approvals.value.single()
+        assertEquals("pathA:req-nested", item.key)
+        assertEquals("srq-appr-nested", item.serverRpcId)
+        assertEquals("systemctl restart caddy", item.command)
+        assertEquals("Restart reverse proxy", item.description)
+        assertEquals("terminal", item.toolName)
+        assertEquals(listOf(ApprovalChoice.ONCE, ApprovalChoice.DENY), item.choices)
+    }
+
+    @Test
+    fun pathB_usesOuterEventExecutionGeneration_revertAndReconcile(): Unit {
+        val sm = HermesApprovalStateMachine(nowMs = { 9_000L })
+        val ev = InboundFrame.Event(
+            type = "approval.request",
+            sessionId = "s-gen",
+            executionGeneration = 7L,
+            payload = buildJsonObject {
+                put("prompt_id", "p-outer-gen")
+                put("command", "apt upgrade -y")
+            },
+        )
+        val pending = sm.onCanonicalApprovalEvent(ev)
+        assertNotNull(pending)
+        assertEquals(7L, pending?.executionGeneration)
+
+        val action = sm.buildDecisionAction("pathB:p-outer-gen", ApprovalChoice.ONCE)
+            as ApprovalOutboundAction.RpcApprovalRespond
+        assertEquals(7L, action.executionGeneration)
+        assertEquals(ApprovalStatus.SUBMITTED, sm.approvals.value.single().status)
+
+        sm.revertToPending("pathB:p-outer-gen")
+        assertEquals(ApprovalStatus.PENDING, sm.approvals.value.single().status)
+
+        sm.reconcileSessionApprovals("s-gen", activeKeys = emptySet())
+        assertEquals(ApprovalStatus.CANCELLED, sm.approvals.value.single().status)
+    }
 }
