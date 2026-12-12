@@ -6,6 +6,9 @@ _refs/
 local.properties
 *.jks
 *.keystore
+keystore.properties
+*.p12
+*.pfx
 
 # Gradle & Kotlin build outputs
 .gradle/
