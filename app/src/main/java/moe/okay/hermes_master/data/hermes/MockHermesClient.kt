@@ -230,6 +230,9 @@ class MockHermesClient(
             text.contains("deploy", ignoreCase = true) ||
             text.contains("migrate", ignoreCase = true)
 
+        _sessions.update { list ->
+            list.map { if (it.sessionId == sessionId) it.copy(running = true) else it }
+        }
         val job = scope.launch {
             if (stepDelayMs > 0) delay(stepDelayMs)
             updateAssistant(sessionId, assistantId) {
@@ -323,6 +326,9 @@ class MockHermesClient(
                                 usage = TokenUsage(inputTokens = 412, outputTokens = 28, reasoningTokens = 64),
                             )
                         }
+                        _sessions.update { list ->
+                            list.map { if (it.sessionId == sessionId) it.copy(running = false) else it }
+                        }
                         return@launch
                     }
 
@@ -372,7 +378,7 @@ class MockHermesClient(
             _sessions.update { list ->
                 val updated = list.map {
                     if (it.sessionId == sessionId) {
-                        it.copy(lastPreview = text.take(48), updatedAtEpochMs = nowMs())
+                        it.copy(running = false, lastPreview = text.take(48), updatedAtEpochMs = nowMs())
                     } else {
                         it
                     }
@@ -386,11 +392,32 @@ class MockHermesClient(
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> {
         activeTurnJobs.remove(sessionId)?.cancel()
+        val cancelledApprovals = _pendingApprovals.value.filter { it.sessionId == sessionId }.map { it.key }.toSet()
+        cancelledApprovals.forEach { key ->
+            pendingVerdicts.remove(key)?.complete(ApprovalChoice.DENY)
+        }
+        _pendingApprovals.update { list -> list.filterNot { it.sessionId == sessionId } }
+        _sessions.update { list ->
+            list.map { if (it.sessionId == sessionId) it.copy(running = false) else it }
+        }
         _messagesBySession.update { map ->
             val updated = map[sessionId].orEmpty().map { msg ->
                 if (msg.status == MessageStatus.STREAMING) {
+                    val cleanedTools = msg.toolCalls
+                        .filterNot { it.status == ToolCallStatus.GENERATING }
+                        .map { step ->
+                            if (step.status == ToolCallStatus.RUNNING) {
+                                step.copy(
+                                    status = ToolCallStatus.FAILED,
+                                    resultSummary = step.resultSummary ?: "Interrupted",
+                                )
+                            } else {
+                                step
+                            }
+                        }
                     msg.copy(
                         content = msg.content.ifBlank { "[Interrupted before output completed]" },
+                        toolCalls = cleanedTools,
                         status = MessageStatus.INTERRUPTED,
                     )
                 } else {

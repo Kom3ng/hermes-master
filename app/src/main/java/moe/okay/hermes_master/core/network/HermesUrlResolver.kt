@@ -41,11 +41,26 @@ object HermesUrlResolver {
         profile: String? = null,
         extraQuery: Map<String, String?> = emptyMap(),
     ): HttpUrl {
+        val cleanPath = apiPath.trim().trimStart('/')
+        val segments = cleanPath.split('/').filter { it.isNotEmpty() }
+        return restUrlSegments(
+            baseUrl = baseUrl,
+            pathSegments = segments,
+            profile = profile,
+            extraQuery = extraQuery,
+        )
+    }
+
+    fun restUrlSegments(
+        baseUrl: String,
+        pathSegments: List<String>,
+        profile: String? = null,
+        extraQuery: Map<String, String?> = emptyMap(),
+    ): HttpUrl {
         val normalized = normalizeBaseUrl(baseUrl).toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Invalid base URL: $baseUrl")
         val builder = normalized.newBuilder()
-        val cleanPath = apiPath.trim().trimStart('/')
-        cleanPath.split('/').filter { it.isNotEmpty() }.forEach { segment ->
+        pathSegments.filter { it.isNotEmpty() }.forEach { segment ->
             builder.addPathSegment(segment)
         }
         if (!profile.isNullOrBlank()) {

@@ -1,6 +1,7 @@
 package moe.okay.hermes_master.core.network
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,11 +10,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -1340,6 +1343,297 @@ class RealHermesProtocolIntegrationTest {
                 },
             )
         }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realClient_interruptsLiveTurn_withEventAdoptedGeneration_andRetriesOnStaleGeneration(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+        val recordedInterrupts = CopyOnWriteArrayList<JsonObject>()
+        val recordedResumes = CopyOnWriteArrayList<JsonObject>()
+        val submitCount = AtomicInteger(0)
+        var socketRef: WebSocket? = null
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            socketRef = webSocket
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-stop","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> {
+                                    val scope = params["scope"]?.jsonPrimitive?.content ?: "live"
+                                    val rows = if (scope == "stored") {
+                                        """[{"session_id":"s-stop","title":"Stop Test","source":"gui","last_active_at":2000.0}]"""
+                                    } else {
+                                        """[]"""
+                                    }
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":$rows,"scope":"$scope"}}""")
+                                }
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> {
+                                    recordedResumes.add(params)
+                                    val secondTurnActive = submitCount.get() >= 2
+                                    val gen = if (secondTurnActive) 5 else 2
+                                    val running = secondTurnActive
+                                    val rev = if (secondTurnActive) 6 else 1
+                                    webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-stop","stored_session_id":"s-stop","messages":[],"message_count":0,"running":$running,"authority_epoch":1,"replay_epoch":"ep-stop","last_sequence":0,"subscription_id":"sub-stop","revision":$rev,"execution_generation":$gen,"pending":[],"prompts":[],"info":{"title":"Stop Test","source":"gui"}}}""",
+                                    )
+                                }
+                                "prompt.submit" -> {
+                                    val n = submitCount.incrementAndGet()
+                                    // Canonical queued admission receipt omits execution_generation.
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"status":"queued","admission_id":"adm-$n"}}""")
+                                }
+                                "session.interrupt" -> {
+                                    recordedInterrupts.add(params)
+                                    val gen = params["execution_generation"]?.jsonPrimitive?.longOrNull ?: 0L
+                                    if (submitCount.get() >= 2 && gen < 5L) {
+                                        webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","error":{"code":4001,"message":"stale_generation","data":{"reason":"stale_generation"}}}""",
+                                        )
+                                    } else {
+                                        val rev = if (gen >= 5L) 6 else 5
+                                        webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-stop","execution_generation":$gen,"execution_state":"idle","revision":$rev}}""",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-stop-node",
+            name = "Stop Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-stop" }
+
+            // Scenario A: Event-adopted generation + refreshSessions preservation + immediate interrupt & late delta suppression
+            client.sendPrompt("s-stop", "run long command").getOrThrow()
+            assertTrue(client.sessions.value.first { it.sessionId == "s-stop" }.running)
+
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-stop","seq":1,"replay_epoch":"ep-stop","execution_generation":3,"payload":{"turn_id":"t-stop-1"}}}""",
+            )
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","session_id":"s-stop","seq":2,"replay_epoch":"ep-stop","payload":{"session_id":"s-stop","running":true,"execution_generation":3,"revision":5}}}""",
+            )
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-stop","seq":3,"replay_epoch":"ep-stop","execution_generation":3,"payload":{"turn_id":"t-stop-1","text":"working..."}}}""",
+            )
+
+            client.messagesBySession.first { map ->
+                map["s-stop"]?.lastOrNull()?.content == "working..."
+            }
+            assertEquals(3L, client.sessions.value.first { it.sessionId == "s-stop" }.executionGeneration)
+
+            // sessions.changed / refreshSessions omits execution_generation; client must keep 3L.
+            client.refreshSessions().getOrThrow()
+            assertEquals(3L, client.sessions.value.first { it.sessionId == "s-stop" }.executionGeneration)
+
+            client.interruptSession("s-stop").getOrThrow()
+            val firstInterrupt = recordedInterrupts.last()
+            assertEquals(3L, firstInterrupt["execution_generation"]?.jsonPrimitive?.longOrNull)
+            assertEquals("default", firstInterrupt["profile"]?.jsonPrimitive?.content)
+            assertFalse(client.sessions.value.first { it.sessionId == "s-stop" }.running)
+            assertEquals(MessageStatus.INTERRUPTED, client.messagesBySession.value["s-stop"]?.lastOrNull()?.status)
+
+            // Late coalesced delta from the same generation must not flip status back to STREAMING or mutate content.
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-stop","seq":4,"replay_epoch":"ep-stop","execution_generation":3,"payload":{"turn_id":"t-stop-1","text":" trailing"}}}""",
+            )
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s-stop","seq":5,"replay_epoch":"ep-stop","execution_generation":3,"payload":{"turn_id":"t-stop-1","status":"interrupted","text":"working..."}}}""",
+            )
+            client.messagesBySession.first { map ->
+                val list = map["s-stop"].orEmpty()
+                list.count { it.turnId == "t-stop-1" } == 1 && list.last().status == MessageStatus.INTERRUPTED
+            }
+            assertEquals("working...", client.messagesBySession.value["s-stop"]?.lastOrNull()?.content)
+
+            // Scenario B: Stale generation triggers omit_messages session.resume and retries session.interrupt
+            client.sendPrompt("s-stop", "second long task").getOrThrow()
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-stop","seq":6,"replay_epoch":"ep-stop","payload":{"turn_id":"t-stop-2"}}}""",
+            )
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-stop","seq":7,"replay_epoch":"ep-stop","payload":{"turn_id":"t-stop-2","text":"second..."}}}""",
+            )
+            client.messagesBySession.first { map ->
+                map["s-stop"]?.lastOrNull()?.content == "second..."
+            }
+
+            client.interruptSession("s-stop").getOrThrow()
+            assertEquals(true, recordedResumes.last()["omit_messages"]?.jsonPrimitive?.booleanOrNull)
+            assertEquals(listOf(3L, 3L, 5L), recordedInterrupts.map { it["execution_generation"]?.jsonPrimitive?.longOrNull })
+            assertEquals(5L, client.sessions.value.first { it.sessionId == "s-stop" }.executionGeneration)
+            assertFalse(client.sessions.value.first { it.sessionId == "s-stop" }.running)
+            assertEquals(MessageStatus.INTERRUPTED, client.messagesBySession.value["s-stop"]?.lastOrNull()?.status)
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realClient_cronPauseAndResume_sendsProfileAndUpdatesState(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-cron","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":[]}}""")
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+        // 1. Initial refreshCronJobs
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""[{"id":"job-1/alpha","name":"Daily Sync","schedule":"0 8 * * *","prompt":"sync","profile":"worker_alpha","paused":false,"running":true}]""")
+                .build(),
+        )
+        // 2. Pause + refresh
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"id":"job-1/alpha","state":"paused","enabled":false}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""[{"id":"job-1/alpha","name":"Daily Sync","schedule":"0 8 * * *","prompt":"sync","profile":"worker_alpha","paused":true,"running":false}]""")
+                .build(),
+        )
+        // 3. Resume + refresh
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"id":"job-1/alpha","state":"scheduled","enabled":true}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""[{"id":"job-1/alpha","name":"Daily Sync","schedule":"0 8 * * *","prompt":"sync","profile":"worker_alpha","paused":false,"running":false}]""")
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-cron-node",
+            name = "Cron Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+
+            val jobs = client.refreshCronJobs().getOrThrow()
+            assertEquals(1, jobs.size)
+            assertFalse(jobs.first().paused)
+
+            client.setCronPaused("job-1/alpha", paused = true).getOrThrow()
+            assertTrue(client.cronJobs.value.first().paused)
+            assertFalse(client.cronJobs.value.first().running)
+
+            client.setCronPaused("job-1/alpha", paused = false).getOrThrow()
+            assertFalse(client.cronJobs.value.first().paused)
+        }
+
+        val wsReq = server.takeRequest()
+        assertEquals("/api/ws", wsReq.url.encodedPath)
+
+        val listReq = server.takeRequest()
+        assertEquals("GET", listReq.method)
+        assertEquals("/api/cron/jobs", listReq.url.encodedPath)
+
+        val pauseReq = server.takeRequest()
+        assertEquals("POST", pauseReq.method)
+        assertEquals("/api/cron/jobs/job-1%2Falpha/pause", pauseReq.url.encodedPath)
+        assertEquals("worker_alpha", pauseReq.url.queryParameter("profile"))
+
+        server.takeRequest() // post-pause list refresh
+
+        val resumeReq = server.takeRequest()
+        assertEquals("POST", resumeReq.method)
+        assertEquals("/api/cron/jobs/job-1%2Falpha/resume", resumeReq.url.encodedPath)
+        assertEquals("worker_alpha", resumeReq.url.queryParameter("profile"))
 
         client.disconnect()
     }

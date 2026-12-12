@@ -37,6 +37,7 @@ private data class LocalChatControls(
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),
     val mutatingSessionIds: Set<String> = emptySet(),
+    val interruptingSessionIds: Set<String> = emptySet(),
     val isUpdatingApprovalPolicy: Boolean = false,
 )
 
@@ -323,11 +324,21 @@ class ChatViewModel(
 
     fun interruptActiveTurn() {
         val sessionId = uiState.value.activeSessionId ?: return
+        if (sessionId in localControls.value.interruptingSessionIds) return
         viewModelScope.launch {
+            localControls.update {
+                it.copy(
+                    errorBanner = null,
+                    interruptingSessionIds = it.interruptingSessionIds + sessionId,
+                )
+            }
             repository.activeClient.value.interruptSession(sessionId)
                 .onFailure { err ->
                     localControls.update { it.copy(errorBanner = err.message ?: "Failed to interrupt turn") }
                 }
+            localControls.update {
+                it.copy(interruptingSessionIds = it.interruptingSessionIds - sessionId)
+            }
         }
     }
 

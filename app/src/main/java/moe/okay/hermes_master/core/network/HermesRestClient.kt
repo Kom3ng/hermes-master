@@ -194,11 +194,14 @@ class HermesRestClient(
         secret: GatewayNodeSecret?,
         jobId: String,
         action: String,
+        profile: String? = null,
     ): RestResult<JsonObject> = executeJsonObject(
         node = node,
         secret = secret,
         method = "POST",
         apiPath = "api/cron/jobs/$jobId/$action",
+        pathSegments = listOf("api", "cron", "jobs", jobId, action),
+        profile = profile,
         body = emptyJsonBody,
     )
 
@@ -632,6 +635,7 @@ class HermesRestClient(
         method: String,
         apiPath: String,
         profile: String? = null,
+        pathSegments: List<String>? = null,
         extraQuery: Map<String, String?> = emptyMap(),
         body: RequestBody? = null,
         authenticated: Boolean = true,
@@ -642,6 +646,7 @@ class HermesRestClient(
             method = method,
             apiPath = apiPath,
             profile = profile,
+            pathSegments = pathSegments,
             extraQuery = extraQuery,
             body = body,
             authenticated = authenticated,
@@ -669,17 +674,27 @@ class HermesRestClient(
         method: String,
         apiPath: String,
         profile: String? = null,
+        pathSegments: List<String>? = null,
         extraQuery: Map<String, String?> = emptyMap(),
         body: RequestBody? = null,
         authenticated: Boolean = true,
     ): RestResult<JsonElement> = withContext(Dispatchers.IO) {
         val url = try {
-            HermesUrlResolver.restUrl(
-                baseUrl = node.baseUrl,
-                apiPath = apiPath,
-                profile = profile,
-                extraQuery = extraQuery,
-            )
+            if (pathSegments != null) {
+                HermesUrlResolver.restUrlSegments(
+                    baseUrl = node.baseUrl,
+                    pathSegments = pathSegments,
+                    profile = profile,
+                    extraQuery = extraQuery,
+                )
+            } else {
+                HermesUrlResolver.restUrl(
+                    baseUrl = node.baseUrl,
+                    apiPath = apiPath,
+                    profile = profile,
+                    extraQuery = extraQuery,
+                )
+            }
         } catch (t: Throwable) {
             return@withContext RestResult.Failure(t.message ?: "Invalid URL")
         }

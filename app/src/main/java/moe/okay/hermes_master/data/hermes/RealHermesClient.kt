@@ -147,6 +147,9 @@ class RealHermesClient(
 
     private val turnAccumulators = ConcurrentHashMap<String, TurnSegmentAccumulator>()
     private val subscribedSessions = ConcurrentHashMap.newKeySet<String>()
+    private val interruptedGenerationBySession = ConcurrentHashMap<String, Long>()
+    private val interruptedTurnIdsBySession = ConcurrentHashMap<String, MutableSet<String>>()
+    private val lastInterruptedTurnIdBySession = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var currentNode: GatewayNodeConfig? = null
@@ -184,6 +187,9 @@ class RealHermesClient(
         _approvalMode.value = ApprovalMode.MANUAL
         turnAccumulators.clear()
         subscribedSessions.clear()
+        interruptedGenerationBySession.clear()
+        interruptedTurnIdsBySession.clear()
+        lastInterruptedTurnIdBySession.clear()
         approvalStateMachine.clearAll()
 
         wsClient.connect(
@@ -238,6 +244,9 @@ class RealHermesClient(
         scopedScope?.cancel("Disconnected")
         scopedScope = null
         subscribedSessions.clear()
+        interruptedGenerationBySession.clear()
+        interruptedTurnIdsBySession.clear()
+        lastInterruptedTurnIdBySession.clear()
         hostTerminalClient.disconnect()
         wsClient.disconnect()
         currentNode = null
@@ -272,19 +281,24 @@ class RealHermesClient(
             error("Failed to fetch session list from gateway")
         }
 
-        val existingYoloById = _sessions.value.associate { it.sessionId to it.yolo }
+        val existingById = _sessions.value.associateBy { it.sessionId }
         val defaultYolo = _approvalMode.value == ApprovalMode.OFF
         val liveItems = parseSessionListItems(liveRes)
         val storedItems = parseSessionListItems(storedRes)
         val mergedById = LinkedHashMap<String, SessionSummary>()
 
         liveItems.forEach { item ->
+            val prev = existingById[item.sessionId]
             mergedById[item.sessionId] = item.copy(
-                yolo = existingYoloById[item.sessionId] ?: defaultYolo,
+                revision = maxOf(item.revision, prev?.revision ?: 0L),
+                executionGeneration = maxOf(item.executionGeneration, prev?.executionGeneration ?: 0L),
+                subscriptionId = item.subscriptionId ?: prev?.subscriptionId,
+                yolo = prev?.yolo ?: defaultYolo,
             )
         }
         storedItems.forEach { stored ->
             val existing = mergedById[stored.sessionId]
+            val prev = existingById[stored.sessionId]
             mergedById[stored.sessionId] = if (existing != null) {
                 existing.copy(
                     title = existing.title.takeUnless { it == existing.sessionId }.orEmpty().ifBlank { stored.title },
@@ -293,12 +307,22 @@ class RealHermesClient(
                     provider = existing.provider ?: stored.provider,
                     lastPreview = existing.lastPreview.ifBlank { stored.lastPreview },
                     pinned = existing.pinned || stored.pinned,
-                    yolo = existing.yolo || (existingYoloById[stored.sessionId] ?: defaultYolo),
+                    revision = maxOf(existing.revision, stored.revision, prev?.revision ?: 0L),
+                    executionGeneration = maxOf(
+                        existing.executionGeneration,
+                        stored.executionGeneration,
+                        prev?.executionGeneration ?: 0L,
+                    ),
+                    subscriptionId = existing.subscriptionId ?: stored.subscriptionId ?: prev?.subscriptionId,
+                    yolo = existing.yolo || (prev?.yolo ?: defaultYolo),
                     updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, stored.updatedAtEpochMs),
                 )
             } else {
                 stored.copy(
-                    yolo = existingYoloById[stored.sessionId] ?: defaultYolo,
+                    revision = maxOf(stored.revision, prev?.revision ?: 0L),
+                    executionGeneration = maxOf(stored.executionGeneration, prev?.executionGeneration ?: 0L),
+                    subscriptionId = stored.subscriptionId ?: prev?.subscriptionId,
+                    yolo = prev?.yolo ?: defaultYolo,
                 )
             }
         }
@@ -435,6 +459,7 @@ class RealHermesClient(
             val openError = openSessionInternal(sessionId, persistSelection = true).exceptionOrNull()
             if (openError != null) throw openError
         }
+        clearInterruptSuppression(sessionId)
         val userMsg = ChatMessage(
             id = "u-${UUID.randomUUID()}",
             sessionId = sessionId,
@@ -446,7 +471,14 @@ class RealHermesClient(
         appendMessage(sessionId, userMsg)
         _sessions.update { list ->
             val updated = list.map {
-                if (it.sessionId == sessionId) it.copy(updatedAtEpochMs = nowMs()) else it
+                if (it.sessionId == sessionId) {
+                    it.copy(
+                        running = true,
+                        updatedAtEpochMs = nowMs(),
+                    )
+                } else {
+                    it
+                }
             }
             SessionOrdering.sortForDisplay(updated)
         }
@@ -463,11 +495,20 @@ class RealHermesClient(
             val nextGen = res?.long("execution_generation")
             if (nextGen != null) {
                 _sessions.update { list ->
-                    list.map { if (it.sessionId == sessionId) it.copy(executionGeneration = nextGen) else it }
+                    list.map {
+                        if (it.sessionId == sessionId) {
+                            it.copy(executionGeneration = maxOf(it.executionGeneration, nextGen))
+                        } else {
+                            it
+                        }
+                    }
                 }
             }
         } catch (t: Throwable) {
             wsClient.isTurnActive = false
+            _sessions.update { list ->
+                list.map { if (it.sessionId == sessionId) it.copy(running = false) else it }
+            }
             _messagesBySession.update { map ->
                 val list = map[sessionId].orEmpty().map { msg ->
                     if (msg.id == userMsg.id) {
@@ -486,27 +527,85 @@ class RealHermesClient(
     }.map { }
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> = runCatching {
-        val gen = _sessions.value.firstOrNull { it.sessionId == sessionId }?.executionGeneration ?: 0L
-        wsClient.callRpc(
-            method = "session.interrupt",
-            params = buildJsonObject {
-                put("session_id", sessionId)
-                put("execution_generation", gen)
-            },
+        var currentGen = _sessions.value.firstOrNull { it.sessionId == sessionId }?.executionGeneration ?: 0L
+        var interruptResult: JsonObject? = null
+        var alreadyFinishedOnServer = false
+
+        try {
+            interruptResult = sendSessionInterruptRpc(sessionId, currentGen)
+        } catch (err: Throwable) {
+            if (!isStaleGenerationOrSessionError(err)) throw err
+            val hintGen = (err as? HermesRpcException)?.data?.let { (it as? JsonObject)?.long("execution_generation") }
+            if (hintGen != null && hintGen != currentGen) {
+                currentGen = hintGen
+                updateSessionFences(sessionId, generation = hintGen, revision = null)
+                try {
+                    interruptResult = sendSessionInterruptRpc(sessionId, hintGen)
+                } catch (hintErr: Throwable) {
+                    if (!isStaleGenerationOrSessionError(hintErr)) throw hintErr
+                }
+            }
+            if (interruptResult == null) {
+                val fresh = refreshSessionHandle(sessionId) ?: throw err
+                currentGen = maxOf(currentGen, fresh.executionGeneration)
+                if (!fresh.running) {
+                    alreadyFinishedOnServer = true
+                } else {
+                    try {
+                        interruptResult = sendSessionInterruptRpc(sessionId, fresh.executionGeneration)
+                    } catch (retryErr: Throwable) {
+                        if (!isStaleGenerationOrSessionError(retryErr)) throw retryErr
+                        val postCheck = refreshSessionHandle(sessionId)
+                        if (postCheck?.running == false) {
+                            currentGen = maxOf(currentGen, postCheck.executionGeneration)
+                            alreadyFinishedOnServer = true
+                        } else {
+                            throw retryErr
+                        }
+                    }
+                }
+            }
+        }
+
+        val resultGen = interruptResult?.long("execution_generation") ?: currentGen
+        val resultRev = interruptResult?.long("revision")
+        finalizeInterruptedSessionLocally(
+            sessionId = sessionId,
+            effectiveGeneration = maxOf(currentGen, resultGen),
+            updatedRevision = resultRev,
+            finishedNormallyOnServer = alreadyFinishedOnServer,
         )
-        wsClient.isTurnActive = false
     }
 
     override suspend fun steerSession(sessionId: String, text: String): Result<Unit> = runCatching {
         val gen = _sessions.value.firstOrNull { it.sessionId == sessionId }?.executionGeneration ?: 0L
-        wsClient.callRpc(
-            method = "session.steer",
-            params = buildJsonObject {
-                put("session_id", sessionId)
-                put("execution_generation", gen)
-                put("text", text)
-            },
-        )
+        try {
+            wsClient.callRpc(
+                method = "session.steer",
+                params = buildJsonObject {
+                    put("session_id", sessionId)
+                    put("profile", currentProfile)
+                    put("execution_generation", gen)
+                    put("text", text)
+                },
+            )
+        } catch (err: Throwable) {
+            if (!isStaleGenerationOrSessionError(err)) throw err
+            val fresh = refreshSessionHandle(sessionId)
+            if (fresh != null && fresh.running) {
+                wsClient.callRpc(
+                    method = "session.steer",
+                    params = buildJsonObject {
+                        put("session_id", sessionId)
+                        put("profile", currentProfile)
+                        put("execution_generation", fresh.executionGeneration)
+                        put("text", text)
+                    },
+                )
+            } else {
+                throw err
+            }
+        }
     }.map { }
 
     override suspend fun respondApproval(
@@ -812,7 +911,9 @@ class RealHermesClient(
     override suspend fun triggerCronJob(jobId: String): Result<Unit> = runCatching {
         val node = requireNode()
         val secret = credentialVault.getSecret(node.id)
-        when (val res = restClient.controlCronJob(node, secret, jobId, "trigger")) {
+        val jobProfile = _cronJobs.value.firstOrNull { it.id == jobId }?.profile?.takeIf { it.isNotBlank() }
+            ?: currentProfile
+        when (val res = restClient.controlCronJob(node, secret, jobId, "trigger", profile = jobProfile)) {
             is RestResult.Success -> refreshCronJobs().getOrThrow()
             is RestResult.Unauthorized -> error(res.message)
             is RestResult.NotFound -> error(res.message)
@@ -823,9 +924,25 @@ class RealHermesClient(
     override suspend fun setCronPaused(jobId: String, paused: Boolean): Result<Unit> = runCatching {
         val node = requireNode()
         val secret = credentialVault.getSecret(node.id)
+        val jobProfile = _cronJobs.value.firstOrNull { it.id == jobId }?.profile?.takeIf { it.isNotBlank() }
+            ?: currentProfile
         val action = if (paused) "pause" else "resume"
-        when (val res = restClient.controlCronJob(node, secret, jobId, action)) {
-            is RestResult.Success -> refreshCronJobs().getOrThrow()
+        when (val res = restClient.controlCronJob(node, secret, jobId, action, profile = jobProfile)) {
+            is RestResult.Success -> {
+                _cronJobs.update { list ->
+                    list.map { job ->
+                        if (job.id == jobId) {
+                            job.copy(
+                                paused = paused,
+                                running = if (paused) false else job.running,
+                            )
+                        } else {
+                            job
+                        }
+                    }
+                }
+                refreshCronJobs().getOrThrow()
+            }
             is RestResult.Unauthorized -> error(res.message)
             is RestResult.NotFound -> error(res.message)
             is RestResult.Failure -> error(res.message)
@@ -1216,7 +1333,23 @@ class RealHermesClient(
     private fun handleInboundEvent(event: InboundFrame.Event) {
         approvalStateMachine.onCanonicalApprovalEvent(event)
 
-        val sid = event.sessionId ?: _activeSessionId.value
+        val sid = event.sessionId
+            ?: event.payload.str("session_id")
+            ?: event.payload.str("stored_session_id")
+            ?: _activeSessionId.value
+        val eventGen = event.executionGeneration ?: event.payload.long("execution_generation")
+        val eventRev = event.payload.long("revision")
+
+        if (!sid.isNullOrBlank() && (eventGen != null || eventRev != null)) {
+            if (eventGen != null) {
+                val suppressedGen = interruptedGenerationBySession[sid]
+                if (suppressedGen != null && eventGen > suppressedGen) {
+                    clearInterruptSuppression(sid)
+                }
+            }
+            updateSessionFences(sessionId = sid, generation = eventGen, revision = eventRev)
+        }
+
         when (event.type) {
             "sessions.changed" -> {
                 inboxRefreshDebounceJob?.cancel()
@@ -1251,6 +1384,16 @@ class RealHermesClient(
                 val infoProvider = event.payload.str("provider")
                 val infoRunning = event.payload.bool("running")
                 if (!targetSid.isNullOrBlank()) {
+                    val suppressedGen = interruptedGenerationBySession[targetSid]
+                    val effectiveRunning = if (
+                        infoRunning == true &&
+                        suppressedGen != null &&
+                        (eventGen == null || eventGen <= suppressedGen)
+                    ) {
+                        null
+                    } else {
+                        infoRunning
+                    }
                     _sessions.update { list ->
                         list.map { session ->
                             if (session.sessionId == targetSid) {
@@ -1260,7 +1403,17 @@ class RealHermesClient(
                                     title = infoTitle?.takeIf { it.isNotBlank() } ?: session.title,
                                     model = infoModel?.takeIf { it.isNotBlank() } ?: session.model,
                                     provider = infoProvider?.takeIf { it.isNotBlank() } ?: session.provider,
-                                    running = infoRunning ?: session.running,
+                                    running = effectiveRunning ?: session.running,
+                                    executionGeneration = if (eventGen != null) {
+                                        maxOf(session.executionGeneration, eventGen)
+                                    } else {
+                                        session.executionGeneration
+                                    },
+                                    revision = if (eventRev != null) {
+                                        maxOf(session.revision, eventRev)
+                                    } else {
+                                        session.revision
+                                    },
                                 )
                             } else {
                                 session
@@ -1272,6 +1425,7 @@ class RealHermesClient(
 
             "error" -> if (sid != null) {
                 wsClient.isTurnActive = false
+                setSessionRunning(sid, false)
                 val errMsg = event.payload.str("message") ?: "Gateway session error"
                 val activeTurnId = latestStreamingTurnId(sid)
                 if (activeTurnId != null) {
@@ -1308,6 +1462,12 @@ class RealHermesClient(
             }
 
             "message.start" -> if (sid != null) {
+                val suppressedGen = interruptedGenerationBySession[sid]
+                if (eventGen != null && suppressedGen != null && eventGen <= suppressedGen) {
+                    return
+                }
+                clearInterruptSuppression(sid)
+                setSessionRunning(sid, true)
                 val turnId = event.payload.str("turn_id")
                     ?: latestEmptyPendingTurnId(sid)
                     ?: "turn-pending-${nowMs()}"
@@ -1319,6 +1479,7 @@ class RealHermesClient(
 
             "message.delta" -> if (sid != null) {
                 val rawTurnId = event.payload.str("turn_id")
+                if (isEventSuppressedByInterrupt(sid, rawTurnId, eventGen)) return
                 val resolvedTurnId = if (!rawTurnId.isNullOrBlank()) {
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
@@ -1335,6 +1496,7 @@ class RealHermesClient(
 
             "reasoning.delta", "thinking.delta", "reasoning.available" -> if (sid != null) {
                 val rawTurnId = event.payload.str("turn_id")
+                if (isEventSuppressedByInterrupt(sid, rawTurnId, eventGen)) return
                 val turnId = if (!rawTurnId.isNullOrBlank()) {
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
@@ -1351,6 +1513,7 @@ class RealHermesClient(
 
             "message.interim" -> if (sid != null) {
                 val rawTurnId = event.payload.str("turn_id")
+                if (isEventSuppressedByInterrupt(sid, rawTurnId, eventGen)) return
                 val turnId = if (!rawTurnId.isNullOrBlank()) {
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
@@ -1370,6 +1533,7 @@ class RealHermesClient(
 
             "tool.generating", "tool.start", "tool.progress", "tool.complete", "tool.output_risk" -> if (sid != null) {
                 val rawTurnId = event.payload.str("turn_id")
+                if (isEventSuppressedByInterrupt(sid, rawTurnId, eventGen)) return
                 val turnId = if (!rawTurnId.isNullOrBlank()) {
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
@@ -1381,23 +1545,35 @@ class RealHermesClient(
 
             "message.complete" -> if (sid != null) {
                 wsClient.isTurnActive = false
+                setSessionRunning(sid, false)
                 val rawTurnId = event.payload.str("turn_id")
                 val turnId = if (!rawTurnId.isNullOrBlank()) {
-                    rebindPendingTurnIfNeeded(sid, rawTurnId)
+                    rebindPendingTurnIfNeeded(sid, rawTurnId, includeInterrupted = true)
                     rawTurnId
                 } else {
-                    latestStreamingTurnId(sid) ?: "turn-default"
+                    latestStreamingTurnId(sid) ?: lastInterruptedTurnIdBySession.remove(sid) ?: "turn-default"
                 }
+                val wasLocallyInterrupted = interruptedTurnIdsBySession[sid]?.remove(turnId) == true
+                if (lastInterruptedTurnIdBySession[sid] == turnId) {
+                    lastInterruptedTurnIdBySession.remove(sid)
+                }
+                val suppressedByGen = eventGen != null &&
+                    interruptedGenerationBySession[sid]?.let { eventGen <= it } == true
                 val acc = turnAccumulators.remove(turnId) ?: TurnSegmentAccumulator(turnId)
                 val finalContent = acc.applyComplete(
                     finalText = event.payload.str("text"),
                     reasoning = event.payload.str("reasoning"),
                 )
                 val rawStatus = event.payload.str("status") ?: "complete"
-                val finalStatus = when (rawStatus) {
-                    "interrupted" -> MessageStatus.INTERRUPTED
-                    "error" -> MessageStatus.ERROR
+                val finalStatus = when {
+                    rawStatus == "error" -> MessageStatus.ERROR
+                    rawStatus == "interrupted" || wasLocallyInterrupted || suppressedByGen -> MessageStatus.INTERRUPTED
                     else -> MessageStatus.COMPLETE
+                }
+                val hasExistingTurnMsg = _messagesBySession.value[sid]
+                    ?.any { it.turnId == turnId && it.role == ChatRole.ASSISTANT } == true
+                if (suppressedByGen && !wasLocallyInterrupted && !hasExistingTurnMsg && finalContent.isBlank()) {
+                    return
                 }
                 val usageObj = event.payload["usage"] as? JsonObject
                 val usage = usageObj?.let {
@@ -2028,20 +2204,35 @@ class RealHermesClient(
             }
             ?.turnId
 
-    private fun latestPendingTurnId(sessionId: String): String? =
+    private fun latestPendingTurnId(
+        sessionId: String,
+        includeInterrupted: Boolean = false,
+    ): String? =
         _messagesBySession.value[sessionId]
             ?.lastOrNull {
                 it.role == ChatRole.ASSISTANT &&
-                    it.status == MessageStatus.STREAMING &&
+                    (it.status == MessageStatus.STREAMING || (includeInterrupted && it.status == MessageStatus.INTERRUPTED)) &&
                     it.turnId?.startsWith("turn-pending-") == true
             }
             ?.turnId
 
-    private fun rebindPendingTurnIfNeeded(sessionId: String, realTurnId: String) {
-        val pendingTurnId = latestPendingTurnId(sessionId) ?: return
+    private fun rebindPendingTurnIfNeeded(
+        sessionId: String,
+        realTurnId: String,
+        includeInterrupted: Boolean = false,
+    ) {
+        val pendingTurnId = latestPendingTurnId(sessionId, includeInterrupted = includeInterrupted) ?: return
         if (pendingTurnId == realTurnId) return
         val existingAcc = turnAccumulators.remove(pendingTurnId)
         turnAccumulators.putIfAbsent(realTurnId, existingAcc ?: TurnSegmentAccumulator(realTurnId))
+        interruptedTurnIdsBySession[sessionId]?.let { set ->
+            if (set.remove(pendingTurnId)) {
+                set.add(realTurnId)
+            }
+        }
+        if (lastInterruptedTurnIdBySession[sessionId] == pendingTurnId) {
+            lastInterruptedTurnIdBySession[sessionId] = realTurnId
+        }
         _messagesBySession.update { map ->
             val list = map[sessionId].orEmpty().map { msg ->
                 if (msg.turnId == pendingTurnId && msg.role == ChatRole.ASSISTANT) {
@@ -2052,6 +2243,197 @@ class RealHermesClient(
             }
             map + (sessionId to list)
         }
+    }
+
+    private data class SessionHandleRefresh(
+        val executionGeneration: Long,
+        val revision: Long,
+        val running: Boolean,
+    )
+
+    private fun clearInterruptSuppression(sessionId: String) {
+        interruptedGenerationBySession.remove(sessionId)
+        interruptedTurnIdsBySession.remove(sessionId)
+        lastInterruptedTurnIdBySession.remove(sessionId)
+    }
+
+    private fun isStaleGenerationOrSessionError(t: Throwable): Boolean {
+        if (t !is HermesRpcException) return false
+        val reason = (t.data as? JsonObject)?.str("reason")
+        return reason == "stale_generation" ||
+            t.message.contains("stale_generation", ignoreCase = true) ||
+            t.code == 4001
+    }
+
+    private fun isEventSuppressedByInterrupt(
+        sessionId: String,
+        rawTurnId: String?,
+        eventGen: Long?,
+    ): Boolean {
+        val suppressedGen = interruptedGenerationBySession[sessionId]
+        if (eventGen != null && suppressedGen != null && eventGen <= suppressedGen) {
+            return true
+        }
+        if (!rawTurnId.isNullOrBlank()) {
+            return rawTurnId in interruptedTurnIdsBySession[sessionId].orEmpty()
+        }
+        return latestStreamingTurnId(sessionId) == null && lastInterruptedTurnIdBySession[sessionId] != null
+    }
+
+    private fun updateSessionFences(
+        sessionId: String,
+        generation: Long?,
+        revision: Long?,
+    ) {
+        _sessions.update { list ->
+            list.map { session ->
+                if (session.sessionId == sessionId) {
+                    session.copy(
+                        executionGeneration = if (generation != null) {
+                            maxOf(session.executionGeneration, generation)
+                        } else {
+                            session.executionGeneration
+                        },
+                        revision = if (revision != null) {
+                            maxOf(session.revision, revision)
+                        } else {
+                            session.revision
+                        },
+                    )
+                } else {
+                    session
+                }
+            }
+        }
+    }
+
+    private fun setSessionRunning(sessionId: String, running: Boolean) {
+        _sessions.update { list ->
+            list.map { session ->
+                if (session.sessionId == sessionId && session.running != running) {
+                    session.copy(running = running)
+                } else {
+                    session
+                }
+            }
+        }
+    }
+
+    private suspend fun sendSessionInterruptRpc(sessionId: String, generation: Long): JsonObject? =
+        wsClient.callRpc(
+            method = "session.interrupt",
+            params = buildJsonObject {
+                put("session_id", sessionId)
+                put("profile", currentProfile)
+                put("execution_generation", generation)
+            },
+        ) as? JsonObject
+
+    private suspend fun refreshSessionHandle(sessionId: String): SessionHandleRefresh? {
+        val res = runCatching {
+            wsClient.callRpc(
+                method = "session.resume",
+                params = buildJsonObject {
+                    put("session_id", sessionId)
+                    put("profile", currentProfile)
+                    put("omit_messages", true)
+                },
+            ) as? JsonObject
+        }.getOrNull() ?: return null
+
+        val resolvedSid = res.str("session_id") ?: sessionId
+        val freshGen = res.long("execution_generation")
+            ?: _sessions.value.firstOrNull { it.sessionId == resolvedSid || it.sessionId == sessionId }?.executionGeneration
+            ?: 0L
+        val freshRev = res.long("revision")
+            ?: _sessions.value.firstOrNull { it.sessionId == resolvedSid || it.sessionId == sessionId }?.revision
+            ?: 0L
+        val freshRunning = res.bool("running") ?: (res["info"] as? JsonObject)?.bool("running") ?: false
+        subscribedSessions.add(resolvedSid)
+        _sessions.update { list ->
+            list.map { session ->
+                if (session.sessionId == resolvedSid || session.sessionId == sessionId) {
+                    session.copy(
+                        executionGeneration = maxOf(session.executionGeneration, freshGen),
+                        revision = maxOf(session.revision, freshRev),
+                        running = freshRunning,
+                        subscriptionId = res.str("subscription_id") ?: session.subscriptionId,
+                    )
+                } else {
+                    session
+                }
+            }
+        }
+        return SessionHandleRefresh(
+            executionGeneration = freshGen,
+            revision = freshRev,
+            running = freshRunning,
+        )
+    }
+
+    private fun finalizeInterruptedSessionLocally(
+        sessionId: String,
+        effectiveGeneration: Long,
+        updatedRevision: Long?,
+        finishedNormallyOnServer: Boolean,
+    ) {
+        wsClient.isTurnActive = false
+        if (effectiveGeneration > 0L) {
+            interruptedGenerationBySession[sessionId] = effectiveGeneration
+        }
+        val recordedTurnIds = interruptedTurnIdsBySession.computeIfAbsent(sessionId) {
+            ConcurrentHashMap.newKeySet()
+        }
+        val targetStatus = if (finishedNormallyOnServer) MessageStatus.COMPLETE else MessageStatus.INTERRUPTED
+
+        _messagesBySession.update { map ->
+            val current = map[sessionId].orEmpty()
+            var changed = false
+            val updated = current.map { msg ->
+                if (msg.role == ChatRole.ASSISTANT && msg.status == MessageStatus.STREAMING) {
+                    changed = true
+                    msg.turnId?.let { turnId ->
+                        recordedTurnIds.add(turnId)
+                        lastInterruptedTurnIdBySession[sessionId] = turnId
+                        turnAccumulators.remove(turnId)
+                    }
+                    val cleanedTools = msg.toolCalls
+                        .filterNot { it.status == ToolCallStatus.GENERATING }
+                        .map { step ->
+                            if (step.status == ToolCallStatus.RUNNING) {
+                                step.copy(
+                                    status = ToolCallStatus.FAILED,
+                                    resultSummary = step.resultSummary ?: "Interrupted",
+                                )
+                            } else {
+                                step
+                            }
+                        }
+                    msg.copy(
+                        toolCalls = cleanedTools,
+                        status = targetStatus,
+                    )
+                } else {
+                    msg
+                }
+            }
+            if (changed) map + (sessionId to updated) else map
+        }
+
+        _sessions.update { list ->
+            list.map { session ->
+                if (session.sessionId == sessionId) {
+                    session.copy(
+                        running = false,
+                        executionGeneration = maxOf(session.executionGeneration, effectiveGeneration),
+                        revision = maxOf(session.revision, updatedRevision ?: 0L),
+                    )
+                } else {
+                    session
+                }
+            }
+        }
+        approvalStateMachine.reconcileSessionApprovals(sessionId, emptySet())
     }
 
     private fun formatDeliveredAt(primitive: JsonPrimitive?): String {
@@ -2211,7 +2593,13 @@ class RealHermesClient(
         _sessions.update { list ->
             val idx = list.indexOfFirst { it.sessionId == summary.sessionId }
             val updated = if (idx >= 0) {
-                list.toMutableList().apply { set(idx, summary) }
+                val existing = list[idx]
+                val merged = summary.copy(
+                    revision = maxOf(summary.revision, existing.revision),
+                    executionGeneration = maxOf(summary.executionGeneration, existing.executionGeneration),
+                    subscriptionId = summary.subscriptionId ?: existing.subscriptionId,
+                )
+                list.toMutableList().apply { set(idx, merged) }
             } else {
                 listOf(summary) + list
             }
