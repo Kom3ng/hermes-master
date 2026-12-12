@@ -37,7 +37,57 @@ private data class StatusVisualSpec(
     val icon: ImageVector,
     val containerColor: Color,
     val contentColor: Color,
+    val foregroundColor: Color,
 )
+
+@Composable
+private fun statusVisualSpec(status: HermesConnectionStatus): StatusVisualSpec {
+    val extended = HermesTheme.extendedColors
+    return when (status) {
+        HermesConnectionStatus.Connected -> StatusVisualSpec(
+            label = stringResource(R.string.status_connected),
+            icon = HermesIcons.Connected,
+            containerColor = extended.successContainer,
+            contentColor = extended.onSuccessContainer,
+            foregroundColor = extended.success,
+        )
+        HermesConnectionStatus.Connecting -> StatusVisualSpec(
+            label = stringResource(R.string.status_connecting),
+            icon = HermesIcons.Connecting,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            foregroundColor = MaterialTheme.colorScheme.secondary,
+        )
+        HermesConnectionStatus.Reconnecting -> StatusVisualSpec(
+            label = stringResource(R.string.status_reconnecting),
+            icon = HermesIcons.Reconnecting,
+            containerColor = extended.reconnectingContainer,
+            contentColor = extended.onReconnectingContainer,
+            foregroundColor = extended.warning,
+        )
+        HermesConnectionStatus.Offline -> StatusVisualSpec(
+            label = stringResource(R.string.status_offline),
+            icon = HermesIcons.Offline,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            foregroundColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HermesConnectionStatus.AuthError -> StatusVisualSpec(
+            label = stringResource(R.string.status_auth_error),
+            icon = HermesIcons.AuthError,
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            foregroundColor = MaterialTheme.colorScheme.error,
+        )
+        HermesConnectionStatus.Mock -> StatusVisualSpec(
+            label = stringResource(R.string.status_mock),
+            icon = HermesIcons.Mock,
+            containerColor = extended.thinkingContainer,
+            contentColor = extended.onThinkingContainer,
+            foregroundColor = extended.thinkingAccent,
+        )
+    }
+}
 
 @Composable
 fun HermesStatusBadge(
@@ -45,46 +95,7 @@ fun HermesStatusBadge(
     modifier: Modifier = Modifier,
     detailText: String? = null,
 ) {
-    val extended = HermesTheme.extendedColors
-    val spec = when (status) {
-        HermesConnectionStatus.Connected -> StatusVisualSpec(
-            label = stringResource(R.string.status_connected),
-            icon = HermesIcons.Connected,
-            containerColor = extended.successContainer,
-            contentColor = extended.onSuccessContainer,
-        )
-        HermesConnectionStatus.Connecting -> StatusVisualSpec(
-            label = stringResource(R.string.status_connecting),
-            icon = HermesIcons.Connecting,
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-        HermesConnectionStatus.Reconnecting -> StatusVisualSpec(
-            label = stringResource(R.string.status_reconnecting),
-            icon = HermesIcons.Reconnecting,
-            containerColor = extended.reconnectingContainer,
-            contentColor = extended.onReconnectingContainer,
-        )
-        HermesConnectionStatus.Offline -> StatusVisualSpec(
-            label = stringResource(R.string.status_offline),
-            icon = HermesIcons.Offline,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        HermesConnectionStatus.AuthError -> StatusVisualSpec(
-            label = stringResource(R.string.status_auth_error),
-            icon = HermesIcons.AuthError,
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
-        HermesConnectionStatus.Mock -> StatusVisualSpec(
-            label = stringResource(R.string.status_mock),
-            icon = HermesIcons.Mock,
-            containerColor = extended.thinkingContainer,
-            contentColor = extended.onThinkingContainer,
-        )
-    }
-
+    val spec = statusVisualSpec(status)
     val mergedLabel = if (detailText.isNullOrBlank()) {
         spec.label
     } else {
@@ -127,6 +138,53 @@ fun HermesStatusBadge(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun HermesInlineStatusIndicator(
+    status: HermesConnectionStatus,
+    modifier: Modifier = Modifier,
+    detailText: String? = null,
+) {
+    val spec = statusVisualSpec(status)
+    val mergedLabel = if (detailText.isNullOrBlank()) {
+        spec.label
+    } else {
+        stringResource(R.string.status_badge_a11y, spec.label, detailText)
+    }
+
+    Row(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = mergedLabel
+        },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = spec.icon,
+            contentDescription = null,
+            tint = spec.foregroundColor,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = spec.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = spec.foregroundColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!detailText.isNullOrBlank()) {
+            Text(
+                text = detailText,
+                style = HermesTheme.codeTypography.telemetry,
+                color = spec.foregroundColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

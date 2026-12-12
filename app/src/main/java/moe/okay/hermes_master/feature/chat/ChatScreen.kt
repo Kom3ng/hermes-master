@@ -83,6 +83,7 @@ import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecisio
 import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalCard
 import moe.okay.hermes_master.core.designsystem.components.HermesEmptyStateView
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
+import moe.okay.hermes_master.core.designsystem.components.HermesInlineStatusIndicator
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
 import moe.okay.hermes_master.core.designsystem.components.HermesReconnectingBanner
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
@@ -408,7 +409,7 @@ private fun ChatDetailScaffold(
 ) {
     val listState = rememberLazyListState()
     val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
-    val showStatusBadgeInSubHeader = showDrawerMenu || LocalDensity.current.fontScale >= 1.35f
+    val showInlineStatusInTitle = showDrawerMenu || LocalDensity.current.fontScale >= 1.35f
 
     LaunchedEffect(uiState.messages.size, lastContentLen, uiState.sessionPendingApprovals.size) {
         if (uiState.messages.isNotEmpty()) {
@@ -433,32 +434,78 @@ private fun ChatDetailScaffold(
                     }
                 },
                 title = {
-                    Column {
+                    val nodeLabel = uiState.activeNode?.name ?: stringResource(
+                        if (showDebugFeatures) R.string.chat_mock_toggle else R.string.chat_no_node_selected,
+                    )
+                    val titleModifier = if (showInlineStatusInTitle) {
+                        Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(onClick = onOpenNodeSwitcher)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    } else {
+                        Modifier
+                    }
+                    Column(
+                        modifier = titleModifier,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
                         Text(
                             text = uiState.activeSession?.title ?: stringResource(R.string.nav_chat),
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = uiState.activeNode?.name ?: stringResource(
-                                if (showDebugFeatures) R.string.chat_mock_toggle else R.string.chat_no_node_selected,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (showInlineStatusInTitle) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                HermesInlineStatusIndicator(
+                                    status = uiState.connectionState.toBadgeStatus(),
+                                    detailText = if (uiState.connectionState is ConnectionState.Ready) {
+                                        null
+                                    } else {
+                                        uiState.connectionState.toBadgeDetail()
+                                    },
+                                )
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Text(
+                                    text = nodeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = nodeLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 },
                 actions = {
-                    if (!showStatusBadgeInSubHeader) {
+                    if (!showInlineStatusInTitle) {
                         HermesStatusBadge(
                             status = uiState.connectionState.toBadgeStatus(),
                             detailText = uiState.connectionState.toBadgeDetail(),
                             modifier = Modifier
-                                .clickable(onClick = onOpenNodeSwitcher)
-                                .padding(end = 4.dp),
+                                .padding(end = 4.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(onClick = onOpenNodeSwitcher),
                         )
                     }
                     if (showInspectorToggle) {
@@ -555,23 +602,6 @@ private fun ChatDetailScaffold(
                     .fillMaxSize()
                     .widthIn(max = 820.dp),
             ) {
-                if (showStatusBadgeInSubHeader) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.Start,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HermesStatusBadge(
-                            status = uiState.connectionState.toBadgeStatus(),
-                            detailText = uiState.connectionState.toBadgeDetail(),
-                            modifier = Modifier
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(onClick = onOpenNodeSwitcher),
-                        )
-                    }
-                }
                 when (val conn = uiState.connectionState) {
                     is ConnectionState.Reconnecting -> {
                         val seconds = ((conn.nextRetryDelayMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
