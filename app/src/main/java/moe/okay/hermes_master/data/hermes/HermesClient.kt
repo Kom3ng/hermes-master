@@ -46,6 +46,8 @@ interface HermesClient {
     suspend fun refreshSessions(): Result<List<SessionSummary>>
     suspend fun createSession(title: String? = null): Result<SessionSummary>
     suspend fun openSession(sessionId: String): Result<SessionSummary>
+    suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary>
+    suspend fun deleteSession(sessionId: String): Result<Unit>
     suspend fun sendPrompt(sessionId: String, text: String): Result<Unit>
     suspend fun interruptSession(sessionId: String): Result<Unit>
     suspend fun steerSession(sessionId: String, text: String): Result<Unit>

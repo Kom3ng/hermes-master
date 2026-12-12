@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import moe.okay.hermes_master.core.network.HermesOkHttpFactory
 import moe.okay.hermes_master.core.storage.CredentialVault
 import moe.okay.hermes_master.core.storage.HermesPreferencesStore
@@ -44,6 +45,12 @@ class AppContainer(
         okHttpClient = okHttpClient,
         credentialVault = credentialVault,
         appScope = appScope,
+        preferredSessionIdProvider = { nodeId, profile ->
+            preferencesStore.preferences.first().lastActiveSessionIdFor(nodeId, profile)
+        },
+        onActiveSessionChanged = { nodeId, profile, sessionId ->
+            preferencesStore.updateLastActiveSessionId(nodeId, profile, sessionId)
+        },
     )
 
     val mockHermesClient: MockHermesClient? = if (BuildConfig.DEBUG) {

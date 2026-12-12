@@ -72,9 +72,15 @@ data class HermesUserPreferences(
     val activeNodeId: String = if (BuildConfig.DEBUG) DEFAULT_MOCK_NODE_ID else DEFAULT_LOCAL_NODE_ID,
     val activeProfile: String = "default",
     val nodes: List<GatewayNodeConfig> = defaultGatewayNodes(includeMock = BuildConfig.DEBUG),
+    val lastActiveSessionIds: Map<String, String> = emptyMap(),
 ) {
     val activeNode: GatewayNodeConfig?
         get() = nodes.firstOrNull { it.id == activeNodeId } ?: nodes.firstOrNull()
+
+    fun lastActiveSessionIdFor(nodeId: String, profile: String): String? {
+        val sanitizedProfile = profile.trim().ifEmpty { "default" }
+        return lastActiveSessionIds["$nodeId::$sanitizedProfile"]?.takeIf { it.isNotBlank() }
+    }
 
     companion object {
         const val DEFAULT_MOCK_NODE_ID = "mock-local"

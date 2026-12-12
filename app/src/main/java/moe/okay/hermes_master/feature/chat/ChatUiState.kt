@@ -32,6 +32,7 @@ data class ChatUiState(
     val slashOutputNotice: String? = null,
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),
+    val mutatingSessionIds: Set<String> = emptySet(),
     val sessionTokenTotals: TokenUsage = TokenUsage(),
 )
 

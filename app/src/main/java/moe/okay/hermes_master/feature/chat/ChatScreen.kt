@@ -130,6 +130,8 @@ fun ChatRoute(
         uiState = uiState,
         onSelectSession = chatViewModel::selectSession,
         onCreateSession = { chatViewModel.createSession() },
+        onTogglePinSession = chatViewModel::togglePinSession,
+        onDeleteSession = chatViewModel::deleteSession,
         onSelectNode = chatViewModel::selectNode,
         onToggleMockMode = chatViewModel::setMockMode,
         onReconnect = chatViewModel::reconnect,
@@ -153,6 +155,8 @@ fun ChatScreen(
     uiState: ChatUiState,
     onSelectSession: (String) -> Unit,
     onCreateSession: () -> Unit,
+    onTogglePinSession: (String) -> Unit,
+    onDeleteSession: (String) -> Unit,
     onSelectNode: (String) -> Unit,
     onToggleMockMode: (Boolean) -> Unit,
     onReconnect: () -> Unit,
@@ -226,6 +230,7 @@ fun ChatScreen(
                     SessionListPane(
                         sessions = uiState.sessions,
                         activeSessionId = uiState.activeSessionId,
+                        mutatingSessionIds = uiState.mutatingSessionIds,
                         onSelectSession = { sid ->
                             onSelectSession(sid)
                             scope.launch { drawerState.close() }
@@ -234,6 +239,8 @@ fun ChatScreen(
                             onCreateSession()
                             scope.launch { drawerState.close() }
                         },
+                        onTogglePinSession = onTogglePinSession,
+                        onDeleteSession = onDeleteSession,
                     )
                 }
             },
@@ -270,8 +277,11 @@ fun ChatScreen(
                         SessionListPane(
                             sessions = uiState.sessions,
                             activeSessionId = uiState.activeSessionId,
+                            mutatingSessionIds = uiState.mutatingSessionIds,
                             onSelectSession = onSelectSession,
                             onCreateSession = onCreateSession,
+                            onTogglePinSession = onTogglePinSession,
+                            onDeleteSession = onDeleteSession,
                         )
                     }
                 }

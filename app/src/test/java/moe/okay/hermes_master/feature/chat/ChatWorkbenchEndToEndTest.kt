@@ -311,4 +311,38 @@ class ChatWorkbenchEndToEndTest {
             server.close()
         }
     }
+
+    @Test
+    fun endToEnd_pinUnpinAndDeleteSession_inMockMode(): Unit = runBlocking {
+        val collector = testScope.launch { viewModel.uiState.collect {} }
+        try {
+            withTimeout(5_000L) {
+                viewModel.selectNode(HermesUserPreferences.DEFAULT_MOCK_NODE_ID)
+                viewModel.uiState.first { it.connectionState is ConnectionState.Ready && it.sessions.size >= 2 }
+
+                // Initial order: mock-session-1 (newer) before mock-session-2 (older)
+                assertEquals("mock-session-1", viewModel.uiState.value.sessions.first().sessionId)
+
+                // Pin mock-session-2 -> moves to top
+                viewModel.togglePinSession("mock-session-2")
+                val pinnedState = viewModel.uiState.first {
+                    it.sessions.firstOrNull()?.sessionId == "mock-session-2" && it.sessions.first().pinned
+                }
+                assertTrue(pinnedState.sessions.first().pinned)
+
+                // Switch active session to mock-session-2, then delete it -> switches back to mock-session-1
+                viewModel.selectSession("mock-session-2")
+                viewModel.uiState.first { it.activeSessionId == "mock-session-2" }
+
+                viewModel.deleteSession("mock-session-2")
+                val afterDelete = viewModel.uiState.first { state ->
+                    state.sessions.none { it.sessionId == "mock-session-2" }
+                }
+                assertEquals("mock-session-1", afterDelete.activeSessionId)
+                assertEquals(listOf("mock-session-1"), afterDelete.sessions.map { it.sessionId })
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
 }

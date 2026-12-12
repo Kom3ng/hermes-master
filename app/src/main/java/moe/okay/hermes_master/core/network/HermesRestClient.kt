@@ -57,6 +57,13 @@ data class HealthPayload(
     val authRequired: Boolean = false,
 )
 
+data class SessionMutationSnapshot(
+    val sessionId: String,
+    val exists: Boolean,
+    val runtimeRevision: Long,
+    val runtimeGeneration: Long?,
+)
+
 /**
  * OkHttp 5.5.1 REST client implementing `/api/...` endpoints from `docs/HERMES_API_CONTRACT.md`.
  */
@@ -438,6 +445,77 @@ class HermesRestClient(
         body = emptyJsonBody,
     )
 
+    suspend fun getSessionMutationSnapshot(
+        node: GatewayNodeConfig,
+        secret: GatewayNodeSecret?,
+        sessionId: String,
+        profile: String? = null,
+    ): RestResult<SessionMutationSnapshot> = executeJsonObject(
+        node = node,
+        secret = secret,
+        method = "GET",
+        apiPath = "api/sessions/$sessionId/mutation-snapshot",
+        profile = profile,
+    ).mapSuccess { obj ->
+        SessionMutationSnapshot(
+            sessionId = obj.str("session_id") ?: sessionId,
+            exists = obj.bool("exists") ?: false,
+            runtimeRevision = obj.long("runtime_revision") ?: 0L,
+            runtimeGeneration = obj.long("runtime_generation"),
+        )
+    }
+
+    suspend fun patchSessionPinned(
+        node: GatewayNodeConfig,
+        secret: GatewayNodeSecret?,
+        sessionId: String,
+        pinned: Boolean,
+        profile: String? = null,
+        requestId: String,
+        expectedRevision: Long,
+        expectedGeneration: Long? = null,
+    ): RestResult<JsonObject> = executeJsonObject(
+        node = node,
+        secret = secret,
+        method = "PATCH",
+        apiPath = "api/sessions/$sessionId",
+        body = buildJsonObject {
+            put("pinned", pinned)
+            put("request_id", requestId)
+            put("expected_revision", expectedRevision)
+            if (expectedGeneration != null) {
+                put("expected_generation", expectedGeneration)
+            }
+            if (!profile.isNullOrBlank()) {
+                put("profile", profile)
+            }
+        }.toBody(),
+    )
+
+    suspend fun deleteSession(
+        node: GatewayNodeConfig,
+        secret: GatewayNodeSecret?,
+        sessionId: String,
+        profile: String? = null,
+        requestId: String,
+        expectedRevision: Long,
+        expectedGeneration: Long? = null,
+    ): RestResult<JsonObject> = executeJsonObject(
+        node = node,
+        secret = secret,
+        method = "DELETE",
+        apiPath = "api/sessions/$sessionId",
+        profile = profile,
+        extraQuery = buildMap {
+            put("request_id", requestId)
+            put("expected_revision", expectedRevision.toString())
+            if (expectedGeneration != null) {
+                put("expected_generation", expectedGeneration.toString())
+            }
+        },
+        body = null,
+    )
+
     suspend fun probeHttpDiagnostics(
         node: GatewayNodeConfig,
         secret: GatewayNodeSecret?,
@@ -722,4 +800,5 @@ class HermesRestClient(
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+    private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 }

@@ -42,10 +42,12 @@ import androidx.compose.material.icons.rounded.MarkEmailUnread
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
@@ -81,6 +83,8 @@ object HermesIcons {
     val Mcp: ImageVector = Icons.Rounded.Extension
     val Menu: ImageVector = Icons.Rounded.Menu
     val MenuOpen: ImageVector = Icons.AutoMirrored.Rounded.MenuOpen
+    val MoreVert: ImageVector = Icons.Rounded.MoreVert
+    val Pin: ImageVector = Icons.Rounded.PushPin
     val Add: ImageVector = Icons.Rounded.Add
     val Close: ImageVector = Icons.Rounded.Close
     val Delete: ImageVector = Icons.Rounded.Delete

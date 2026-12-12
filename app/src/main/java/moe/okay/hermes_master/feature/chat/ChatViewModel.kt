@@ -17,6 +17,7 @@ import moe.okay.hermes_master.core.model.PendingApproval
 import moe.okay.hermes_master.core.model.SessionSummary
 import moe.okay.hermes_master.core.model.SlashCommandItem
 import moe.okay.hermes_master.data.hermes.HermesRepository
+import moe.okay.hermes_master.data.hermes.SessionOrdering
 
 private data class ClientChatSnapshot(
     val connectionState: ConnectionState,
@@ -33,6 +34,7 @@ private data class LocalChatControls(
     val slashOutputNotice: String? = null,
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),
+    val mutatingSessionIds: Set<String> = emptySet(),
 )
 
 class ChatViewModel(
@@ -68,7 +70,14 @@ class ChatViewModel(
         clientSnapshot,
         localControls,
     ) { prefs: HermesUserPreferences, snap: ClientChatSnapshot, local: LocalChatControls ->
-        val resolvedSessionId = snap.activeSessionId ?: snap.sessions.firstOrNull()?.sessionId
+        val preferredSessionId = prefs.activeNode?.let { node ->
+            prefs.lastActiveSessionIdFor(node.id, prefs.activeProfile)
+        }
+        val resolvedSessionId = SessionOrdering.pickInitialSessionId(
+            sessions = snap.sessions,
+            currentActiveSessionId = snap.activeSessionId,
+            preferredSessionId = preferredSessionId,
+        )
         val messages = if (resolvedSessionId != null) {
             snap.messagesBySession[resolvedSessionId].orEmpty()
         } else {
@@ -103,6 +112,7 @@ class ChatViewModel(
             slashOutputNotice = local.slashOutputNotice,
             errorBanner = local.errorBanner,
             submittingApprovalKeys = local.submittingApprovalKeys,
+            mutatingSessionIds = local.mutatingSessionIds,
             sessionTokenTotals = messages.accumulateTokenUsage(),
         )
     }.stateIn(
@@ -159,6 +169,45 @@ class ChatViewModel(
                 .onFailure { err ->
                     localControls.update { it.copy(errorBanner = err.message ?: "Failed to open session") }
                 }
+        }
+    }
+
+    fun togglePinSession(sessionId: String) {
+        val current = uiState.value.sessions.firstOrNull { it.sessionId == sessionId } ?: return
+        if (sessionId in localControls.value.mutatingSessionIds) return
+        viewModelScope.launch {
+            localControls.update {
+                it.copy(
+                    errorBanner = null,
+                    mutatingSessionIds = it.mutatingSessionIds + sessionId,
+                )
+            }
+            repository.activeClient.value.setSessionPinned(sessionId, !current.pinned)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to update session pin") }
+                }
+            localControls.update {
+                it.copy(mutatingSessionIds = it.mutatingSessionIds - sessionId)
+            }
+        }
+    }
+
+    fun deleteSession(sessionId: String) {
+        if (sessionId in localControls.value.mutatingSessionIds) return
+        viewModelScope.launch {
+            localControls.update {
+                it.copy(
+                    errorBanner = null,
+                    mutatingSessionIds = it.mutatingSessionIds + sessionId,
+                )
+            }
+            repository.activeClient.value.deleteSession(sessionId)
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to delete session") }
+                }
+            localControls.update {
+                it.copy(mutatingSessionIds = it.mutatingSessionIds - sessionId)
+            }
         }
     }
 

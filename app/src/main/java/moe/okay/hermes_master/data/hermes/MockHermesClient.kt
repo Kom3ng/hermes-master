@@ -145,7 +145,7 @@ class MockHermesClient(
             updatedAtEpochMs = nowMs(),
             lastPreview = "Ready for commands",
         )
-        _sessions.update { listOf(summary) + it }
+        _sessions.update { SessionOrdering.sortForDisplay(listOf(summary) + it) }
         _activeSessionId.value = sid
         _messagesBySession.update { it + (sid to emptyList()) }
         return Result.success(summary)
@@ -156,6 +156,42 @@ class MockHermesClient(
             ?: return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
         _activeSessionId.value = sessionId
         return Result.success(found)
+    }
+
+    override suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary> {
+        var updated: SessionSummary? = null
+        _sessions.update { list ->
+            val mapped = list.map { session ->
+                if (session.sessionId == sessionId) {
+                    session.copy(pinned = pinned).also { updated = it }
+                } else {
+                    session
+                }
+            }
+            SessionOrdering.sortForDisplay(mapped)
+        }
+        val result = updated
+            ?: return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
+        return Result.success(result)
+    }
+
+    override suspend fun deleteSession(sessionId: String): Result<Unit> {
+        if (_sessions.value.none { it.sessionId == sessionId }) {
+            return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
+        }
+        activeTurnJobs.remove(sessionId)?.cancel()
+        _sessions.update { list -> list.filterNot { it.sessionId == sessionId } }
+        _messagesBySession.update { it - sessionId }
+        _pendingApprovals.update { list -> list.filterNot { it.sessionId == sessionId } }
+        _inboxItems.update { list -> list.filterNot { it.sessionId == sessionId } }
+        if (_activeSessionId.value == sessionId) {
+            _activeSessionId.value = SessionOrdering.pickInitialSessionId(
+                sessions = _sessions.value,
+                currentActiveSessionId = null,
+                preferredSessionId = null,
+            )
+        }
+        return Result.success(Unit)
     }
 
     override suspend fun sendPrompt(sessionId: String, text: String): Result<Unit> {
@@ -293,13 +329,14 @@ class MockHermesClient(
                 )
             }
             _sessions.update { list ->
-                list.map {
+                val updated = list.map {
                     if (it.sessionId == sessionId) {
                         it.copy(lastPreview = text.take(48), updatedAtEpochMs = nowMs())
                     } else {
                         it
                     }
                 }
+                SessionOrdering.sortForDisplay(updated)
             }
         }
         activeTurnJobs[sessionId] = job
@@ -404,7 +441,7 @@ class MockHermesClient(
             lastPreview = item.preview,
             updatedAtEpochMs = nowMs(),
         ).also { created ->
-            _sessions.update { listOf(created) + it }
+            _sessions.update { SessionOrdering.sortForDisplay(listOf(created) + it) }
             _messagesBySession.update { map ->
                 if (sessionId in map) {
                     map

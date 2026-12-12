@@ -145,6 +145,33 @@ class HermesPreferencesStore(
             if (prefs[KEY_ACTIVE_NODE_ID] == nodeId) {
                 prefs[KEY_ACTIVE_NODE_ID] = safeNodes.first().id
             }
+            val currentSessions = decodeLastActiveSessionIds(prefs[KEY_LAST_ACTIVE_SESSION_IDS_JSON])
+            val prefix = "$nodeId::"
+            val filteredSessions = currentSessions.filterKeys { !it.startsWith(prefix) }
+            if (filteredSessions.isEmpty()) {
+                prefs.remove(KEY_LAST_ACTIVE_SESSION_IDS_JSON)
+            } else {
+                prefs[KEY_LAST_ACTIVE_SESSION_IDS_JSON] = json.encodeToString(filteredSessions)
+            }
+        }
+    }
+
+    suspend fun updateLastActiveSessionId(nodeId: String, profile: String, sessionId: String?) {
+        if (nodeId.isBlank()) return
+        val sanitizedProfile = profile.trim().ifEmpty { "default" }
+        val key = "$nodeId::$sanitizedProfile"
+        dataStore.edit { prefs ->
+            val current = decodeLastActiveSessionIds(prefs[KEY_LAST_ACTIVE_SESSION_IDS_JSON]).toMutableMap()
+            if (sessionId.isNullOrBlank()) {
+                current.remove(key)
+            } else {
+                current[key] = sessionId
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_LAST_ACTIVE_SESSION_IDS_JSON)
+            } else {
+                prefs[KEY_LAST_ACTIVE_SESSION_IDS_JSON] = json.encodeToString(current)
+            }
         }
     }
 
@@ -196,7 +223,15 @@ class HermesPreferencesStore(
             activeNodeId = activeNodeId,
             activeProfile = prefs[KEY_ACTIVE_PROFILE] ?: "default",
             nodes = nodes,
+            lastActiveSessionIds = decodeLastActiveSessionIds(prefs[KEY_LAST_ACTIVE_SESSION_IDS_JSON]),
         )
+    }
+
+    private fun decodeLastActiveSessionIds(rawJson: String?): Map<String, String> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            json.decodeFromString<Map<String, String>>(rawJson)
+        }.getOrElse { emptyMap() }
     }
 
     private fun decodeNodes(rawJson: String?): List<GatewayNodeConfig> {
@@ -232,6 +267,7 @@ class HermesPreferencesStore(
         private val KEY_ACTIVE_NODE_ID = stringPreferencesKey("active_node_id")
         private val KEY_ACTIVE_PROFILE = stringPreferencesKey("active_profile")
         private val KEY_NODES_JSON = stringPreferencesKey("gateway_nodes_json")
+        private val KEY_LAST_ACTIVE_SESSION_IDS_JSON = stringPreferencesKey("last_active_session_ids_json")
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true

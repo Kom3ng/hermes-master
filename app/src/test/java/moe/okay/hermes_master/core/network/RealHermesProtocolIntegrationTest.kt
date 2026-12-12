@@ -957,4 +957,274 @@ class RealHermesProtocolIntegrationTest {
 
         client.disconnect()
     }
+
+    @Test
+    fun realClient_persistsActiveSession_andSkipsCronOnInitialFallback(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val persistedSelections = CopyOnWriteArrayList<String?>()
+        val pickerFlagsByScope = ConcurrentMapHolder()
+        var currentSavedSession: String? = null
+
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+            preferredSessionIdProvider = { _, _ -> currentSavedSession },
+            onActiveSessionChanged = { _, _, sid ->
+                currentSavedSession = sid
+                persistedSelections.add(sid)
+            },
+        )
+
+        fun enqueueSessionWsServer() {
+            server.enqueue(
+                MockResponse.Builder()
+                    .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                    .webSocketUpgrade(
+                        object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                webSocket.send(
+                                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-startup","version":"2026.12.0"}}}""",
+                                )
+                            }
+
+                            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                                webSocket.close(code, reason)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                                val method = json["method"]?.jsonPrimitive?.content ?: return
+                                val id = json["id"]?.jsonPrimitive?.content ?: return
+                                val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                                when (method) {
+                                    "client.hello" -> webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                    )
+                                    "runtime.describe" -> webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                    )
+                                    "session.list" -> {
+                                        val scope = params["scope"]?.jsonPrimitive?.content ?: "live"
+                                        pickerFlagsByScope[scope] = params["picker"]?.jsonPrimitive?.booleanOrNull == true
+                                        val rows = if (scope == "live") {
+                                            """[{"session_id":"s-cron-aoc","title":"每天提醒打Advent of Code","source":"cron","last_active_at":1765500900.0,"started_at":1765500900.0,"pinned":false}]"""
+                                        } else {
+                                            """[{"session_id":"s-cron-aoc","title":"每天提醒打Advent of Code","source":"cron","last_active_at":1765500900.0,"pinned":false},{"session_id":"s-gui-main","title":"Main Workspace","source":"gui","last_active_at":1765500200.0,"pinned":false},{"session_id":"s-gui-alt","title":"Alt Workspace","source":"gui","last_active_at":1765500100.0,"pinned":false}]"""
+                                        }
+                                        webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":$rows,"scope":"$scope"}}""")
+                                    }
+                                    "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                    "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                    "session.resume" -> {
+                                        val sid = params["session_id"]?.jsonPrimitive?.content ?: "s-gui-main"
+                                        val title = when (sid) {
+                                            "s-cron-aoc" -> "每天提醒打Advent of Code"
+                                            "s-gui-alt" -> "Alt Workspace"
+                                            else -> "Main Workspace"
+                                        }
+                                        val source = if (sid == "s-cron-aoc") "cron" else "gui"
+                                        webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","stored_session_id":"$sid","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-startup","last_sequence":0,"subscription_id":"sub-$sid","revision":2,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"$title","source":"$source"}}}""",
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                    .build(),
+            )
+        }
+
+        enqueueSessionWsServer()
+        enqueueSessionWsServer()
+
+        val node = GatewayNodeConfig(
+            id = "test-startup-session",
+            name = "Startup Session Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            val firstActive = client.activeSessionId.first { it != null }
+            assertEquals("s-gui-main", firstActive)
+            assertEquals(true, pickerFlagsByScope["live"])
+            assertEquals(true, pickerFlagsByScope["stored"])
+            // Auto fallback does not overwrite saved selection yet; explicit switch does
+            assertTrue(persistedSelections.isEmpty())
+
+            client.openSession("s-gui-alt").getOrThrow()
+            assertEquals("s-gui-alt", currentSavedSession)
+
+            client.disconnect()
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            val restoredActive = client.activeSessionId.first { it == "s-gui-alt" }
+            assertEquals("s-gui-alt", restoredActive)
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realClient_pinAndDeleteSession_usesFencedRestEndpoints_andUpdatesState(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        var currentSavedSession: String? = "s-two"
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+            preferredSessionIdProvider = { _, _ -> currentSavedSession },
+            onActiveSessionChanged = { _, _, sid -> currentSavedSession = sid },
+        )
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-mut","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> {
+                                    val scope = params["scope"]?.jsonPrimitive?.content ?: "live"
+                                    val rows = if (scope == "stored") {
+                                        """[{"session_id":"s-one","title":"Newest Chat","source":"gui","last_active_at":1765500500.0,"pinned":false},{"session_id":"s-two","title":"Older Chat","source":"gui","last_active_at":1765500100.0,"pinned":false}]"""
+                                    } else {
+                                        """[]"""
+                                    }
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":$rows,"scope":"$scope"}}""")
+                                }
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> {
+                                    val sid = params["session_id"]?.jsonPrimitive?.content ?: "s-two"
+                                    webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","stored_session_id":"$sid","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-mut","last_sequence":0,"subscription_id":"sub-$sid","revision":3,"execution_generation":4,"pending":[],"prompts":[],"info":{"title":"Session $sid","source":"gui"}}}""",
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+        // Pin REST sequence: snapshot -> PATCH
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"session_id":"s-two","exists":true,"runtime_revision":3,"runtime_generation":4}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"ok":true,"session_id":"s-two","operation":"sidebar","revision":4}""")
+                .build(),
+        )
+        // Delete REST sequence: snapshot -> DELETE
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"session_id":"s-two","exists":true,"runtime_revision":4,"runtime_generation":4}""")
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body("""{"ok":true,"session_id":"s-two","operation":"delete"}""")
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-pin-delete",
+            name = "Pin Delete Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-two" }
+
+            // Pin older session -> moves to index 0 with revision updated
+            val pinnedSummary = client.setSessionPinned("s-two", pinned = true).getOrThrow()
+            assertTrue(pinnedSummary.pinned)
+            assertEquals(4L, pinnedSummary.revision)
+            assertEquals(listOf("s-two", "s-one"), client.sessions.value.map { it.sessionId })
+
+            // Ensure openSession keeps pinned status even though session.resume omits pinned
+            client.openSession("s-two").getOrThrow()
+            assertTrue(client.sessions.value.first { it.sessionId == "s-two" }.pinned)
+
+            // Delete currently active session -> switches cleanly to s-one and updates saved id
+            client.deleteSession("s-two").getOrThrow()
+            assertEquals(listOf("s-one"), client.sessions.value.map { it.sessionId })
+            assertEquals("s-one", client.activeSessionId.value)
+            assertEquals("s-one", currentSavedSession)
+        }
+
+        // Verify HTTP requests sent to MockWebServer
+        val wsUpgrade = server.takeRequest()
+        assertEquals("/api/ws", wsUpgrade.url.encodedPath)
+
+        val pinSnapReq = server.takeRequest()
+        assertEquals("GET", pinSnapReq.method)
+        assertEquals("/api/sessions/s-two/mutation-snapshot", pinSnapReq.url.encodedPath)
+
+        val pinPatchReq = server.takeRequest()
+        assertEquals("PATCH", pinPatchReq.method)
+        assertEquals("/api/sessions/s-two", pinPatchReq.url.encodedPath)
+        val patchBody = HermesJsonRpcCodec.wireJson.parseToJsonElement(pinPatchReq.body!!.utf8()).jsonObject
+        assertEquals(true, patchBody["pinned"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(3L, patchBody["expected_revision"]?.jsonPrimitive?.content?.toLong())
+        assertEquals(4L, patchBody["expected_generation"]?.jsonPrimitive?.content?.toLong())
+        assertNotNull(patchBody["request_id"]?.jsonPrimitive?.content)
+
+        val delSnapReq = server.takeRequest()
+        assertEquals("GET", delSnapReq.method)
+        assertEquals("/api/sessions/s-two/mutation-snapshot", delSnapReq.url.encodedPath)
+
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/api/sessions/s-two", delReq.url.encodedPath)
+        assertEquals("4", delReq.url.queryParameter("expected_revision"))
+        assertEquals("4", delReq.url.queryParameter("expected_generation"))
+        assertNotNull(delReq.url.queryParameter("request_id"))
+
+        client.disconnect()
+    }
+
+    private class ConcurrentMapHolder {
+        private val map = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        operator fun get(key: String): Boolean? = map[key]
+        operator fun set(key: String, value: Boolean) {
+            map[key] = value
+        }
+    }
 }

@@ -111,6 +111,16 @@
     <!-- Chat Workbench -->
     <string name="chat_new_session">New session</string>
     <string name="chat_sessions_title">Sessions</string>
+    <string name="chat_sessions_pinned_header">Pinned</string>
+    <string name="chat_sessions_recent_header">Recent</string>
+    <string name="chat_session_actions">Session actions</string>
+    <string name="chat_session_pin">Pin session</string>
+    <string name="chat_session_unpin">Unpin session</string>
+    <string name="chat_session_delete">Delete session</string>
+    <string name="chat_session_delete_title">Delete session?</string>
+    <string name="chat_session_delete_body">Permanently delete \"%1$s\" and its message history? This cannot be undone.</string>
+    <string name="chat_session_cron_tag">Cron</string>
+    <string name="chat_session_pinned_a11y">Pinned</string>
     <string name="chat_empty_title">Start a Hermes conversation</string>
     <string name="chat_empty_body">Send a prompt, type / for gateway commands, or trigger a simulated dangerous command to preview M3 Expressive approvals.</string>
     <string name="chat_empty_body_release">Send a prompt or type / to browse available gateway commands.</string>

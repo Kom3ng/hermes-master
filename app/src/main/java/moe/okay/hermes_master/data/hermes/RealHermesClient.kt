@@ -74,6 +74,8 @@ class RealHermesClient(
     private val credentialVault: CredentialVault,
     private val appScope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val preferredSessionIdProvider: suspend (nodeId: String, profile: String) -> String? = { _, _ -> null },
+    private val onActiveSessionChanged: suspend (nodeId: String, profile: String, sessionId: String?) -> Unit = { _, _, _ -> },
 ) : HermesClient {
     private val restClient = HermesRestClient(okHttpClient = okHttpClient, nowMs = nowMs)
     private val streamAssembler = HermesStreamAssembler()
@@ -192,10 +194,18 @@ class RealHermesClient(
                         val sessionsResult = refreshSessions()
                         refreshInbox()
                         refreshCommandsCatalog()
-                        val targetSessionId = _activeSessionId.value
-                            ?: sessionsResult.getOrNull()?.firstOrNull()?.sessionId
+                        val preferredSessionId = currentNode?.let { activeNode ->
+                            runCatching {
+                                preferredSessionIdProvider(activeNode.id, currentProfile)
+                            }.getOrNull()
+                        }
+                        val targetSessionId = SessionOrdering.pickInitialSessionId(
+                            sessions = sessionsResult.getOrNull().orEmpty(),
+                            currentActiveSessionId = _activeSessionId.value,
+                            preferredSessionId = preferredSessionId,
+                        )
                         if (!targetSessionId.isNullOrBlank()) {
-                            openSession(targetSessionId)
+                            openSessionInternal(targetSessionId, persistSelection = false)
                         }
                     }
 
@@ -242,6 +252,7 @@ class RealHermesClient(
                 params = buildJsonObject {
                     put("profile", currentProfile)
                     put("scope", "live")
+                    put("picker", true)
                     put("limit", 50)
                 },
             ) as? JsonObject
@@ -255,7 +266,6 @@ class RealHermesClient(
         val storedItems = parseSessionListItems(storedRes)
         val mergedById = LinkedHashMap<String, SessionSummary>()
 
-        // Put running/live sessions first, then enrich and append stored sessions.
         liveItems.forEach { item ->
             mergedById[item.sessionId] = item
         }
@@ -268,6 +278,7 @@ class RealHermesClient(
                     model = existing.model ?: stored.model,
                     provider = existing.provider ?: stored.provider,
                     lastPreview = existing.lastPreview.ifBlank { stored.lastPreview },
+                    pinned = existing.pinned || stored.pinned,
                     updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, stored.updatedAtEpochMs),
                 )
             } else {
@@ -275,7 +286,7 @@ class RealHermesClient(
             }
         }
 
-        val items = mergedById.values.toList()
+        val items = SessionOrdering.sortForDisplay(mergedById.values.toList())
         _sessions.value = items
         items
     }
@@ -295,20 +306,28 @@ class RealHermesClient(
         updateStreamWatermarkFromSnapshot(summary.sessionId, res)
         hydrateSnapshotMessages(summary.sessionId, res)
         restorePendingRequestsFromSnapshot(summary.sessionId, res)
+        persistActiveSession(summary.sessionId)
         summary
     }
 
-    override suspend fun openSession(sessionId: String): Result<SessionSummary> = runCatching {
+    override suspend fun openSession(sessionId: String): Result<SessionSummary> =
+        openSessionInternal(sessionId, persistSelection = true)
+
+    private suspend fun openSessionInternal(
+        sessionId: String,
+        persistSelection: Boolean,
+    ): Result<SessionSummary> = runCatching {
         val params = buildJsonObject {
             put("session_id", sessionId)
             put("profile", currentProfile)
             put("display_projection", true)
         }
         val res = wsClient.callRpc("session.resume", params) as JsonObject
-        val existingTitle = _sessions.value.firstOrNull { it.sessionId == sessionId }?.title
+        val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
         val summary = parseSessionSnapshot(
             res = res,
-            fallbackTitle = existingTitle?.takeIf { it.isNotBlank() } ?: sessionId,
+            fallbackTitle = existing?.title?.takeIf { it.isNotBlank() } ?: sessionId,
+            existing = existing,
         )
         subscribedSessions.add(summary.sessionId)
         _activeSessionId.value = summary.sessionId
@@ -316,12 +335,85 @@ class RealHermesClient(
         updateStreamWatermarkFromSnapshot(summary.sessionId, res)
         hydrateSnapshotMessages(summary.sessionId, res)
         restorePendingRequestsFromSnapshot(summary.sessionId, res)
+        if (persistSelection) {
+            persistActiveSession(summary.sessionId)
+        }
         summary
+    }
+
+    override suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary> = runCatching {
+        val node = requireNode()
+        val secret = credentialVault.getSecret(node.id)
+        val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
+        val updatedRevision = patchPinnedWithFencedRetry(node, secret, sessionId, pinned)
+            ?: mutatePinOverWebSocket(sessionId, pinned, existing)
+
+        var updatedSummary: SessionSummary? = null
+        _sessions.update { list ->
+            val mapped = list.map { session ->
+                if (session.sessionId == sessionId) {
+                    session.copy(
+                        pinned = pinned,
+                        revision = updatedRevision ?: session.revision,
+                    ).also { updatedSummary = it }
+                } else {
+                    session
+                }
+            }
+            SessionOrdering.sortForDisplay(mapped)
+        }
+        updatedSummary ?: existing?.copy(pinned = pinned, revision = updatedRevision ?: existing.revision)
+            ?: SessionSummary(
+                sessionId = sessionId,
+                title = sessionId,
+                profile = currentProfile,
+                pinned = pinned,
+                revision = updatedRevision ?: 0L,
+            )
+    }
+
+    override suspend fun deleteSession(sessionId: String): Result<Unit> = runCatching {
+        val node = requireNode()
+        val secret = credentialVault.getSecret(node.id)
+        val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
+        val deletedViaRest = deleteSessionWithFencedRetry(node, secret, sessionId)
+        if (!deletedViaRest) {
+            mutateDeleteOverWebSocket(sessionId, existing)
+        }
+
+        subscribedSessions.remove(sessionId)
+        _sessions.update { list -> list.filterNot { it.sessionId == sessionId } }
+        _messagesBySession.update { it - sessionId }
+        _inboxItems.update { list -> list.filterNot { it.sessionId == sessionId } }
+        approvalStateMachine.reconcileSessionApprovals(sessionId, emptySet())
+
+        val preferredSessionId = runCatching {
+            preferredSessionIdProvider(node.id, currentProfile)
+        }.getOrNull()
+        if (_activeSessionId.value == sessionId) {
+            val nextId = SessionOrdering.pickInitialSessionId(
+                sessions = _sessions.value,
+                currentActiveSessionId = null,
+                preferredSessionId = preferredSessionId?.takeUnless { it == sessionId },
+            )
+            if (!nextId.isNullOrBlank()) {
+                _activeSessionId.value = nextId
+                persistActiveSession(nextId)
+                if (openSessionInternal(nextId, persistSelection = true).isFailure) {
+                    // Deletion already succeeded; history for the replacement session will load on retry.
+                }
+            } else {
+                _activeSessionId.value = null
+                persistActiveSession(null)
+            }
+        } else if (preferredSessionId == sessionId) {
+            persistActiveSession(_activeSessionId.value)
+        }
     }
 
     override suspend fun sendPrompt(sessionId: String, text: String): Result<Unit> = runCatching {
         if (sessionId !in subscribedSessions) {
-            val openError = openSession(sessionId).exceptionOrNull()
+            val openError = openSessionInternal(sessionId, persistSelection = true).exceptionOrNull()
             if (openError != null) throw openError
         }
         val userMsg = ChatMessage(
@@ -333,6 +425,13 @@ class RealHermesClient(
             createdAtEpochMs = nowMs(),
         )
         appendMessage(sessionId, userMsg)
+        _sessions.update { list ->
+            val updated = list.map {
+                if (it.sessionId == sessionId) it.copy(updatedAtEpochMs = nowMs()) else it
+            }
+            SessionOrdering.sortForDisplay(updated)
+        }
+        persistActiveSession(sessionId)
         wsClient.isTurnActive = true
 
         val params = buildJsonObject {
@@ -957,6 +1056,7 @@ class RealHermesClient(
                 inboxRefreshDebounceJob?.cancel()
                 inboxRefreshDebounceJob = scopedScope?.launch {
                     delay(1_500L)
+                    refreshSessions()
                     refreshInbox()
                 }
             }
@@ -1258,34 +1358,44 @@ class RealHermesClient(
                 provider = obj.str("provider"),
                 updatedAtEpochMs = updatedAtMs,
                 lastPreview = preview,
+                pinned = obj.bool("pinned") ?: false,
             )
         }
     }
 
-    private fun parseSessionSnapshot(res: JsonObject, fallbackTitle: String): SessionSummary {
+    private fun parseSessionSnapshot(
+        res: JsonObject,
+        fallbackTitle: String,
+        existing: SessionSummary? = null,
+    ): SessionSummary {
         val sid = res.str("session_id") ?: error("Missing session_id in snapshot")
         val info = res["info"] as? JsonObject
         val title = info?.str("title")?.takeIf { it.isNotBlank() }
             ?: res.str("title")?.takeIf { it.isNotBlank() }
             ?: fallbackTitle
         val preview = info?.str("preview")?.takeIf { it.isNotBlank() }
-            ?: res.str("preview").orEmpty()
+            ?: res.str("preview")?.takeIf { it.isNotBlank() }
+            ?: existing?.lastPreview.orEmpty()
         val lastActiveSeconds = info?.double("last_active_at") ?: info?.double("started_at")
+        val snapshotUpdatedAt = lastActiveSeconds?.let { (it * 1_000.0).toLong() } ?: 0L
         return SessionSummary(
             sessionId = sid,
             title = title,
             profile = info?.str("profile_name")?.takeIf { it.isNotBlank() }
                 ?: res.str("profile")
+                ?: existing?.profile
                 ?: currentProfile,
-            source = info?.str("source") ?: res.str("source") ?: "gui",
+            source = info?.str("source") ?: res.str("source") ?: existing?.source ?: "gui",
             running = res.bool("running") ?: info?.bool("running") ?: false,
-            revision = res.long("revision") ?: 0L,
-            executionGeneration = res.long("execution_generation") ?: 0L,
+            unread = existing?.unread ?: false,
+            revision = res.long("revision") ?: existing?.revision ?: 0L,
+            executionGeneration = res.long("execution_generation") ?: existing?.executionGeneration ?: 0L,
             subscriptionId = res.str("subscription_id"),
-            model = info?.str("model")?.takeIf { it.isNotBlank() } ?: res.str("model"),
-            provider = info?.str("provider")?.takeIf { it.isNotBlank() } ?: res.str("provider"),
-            updatedAtEpochMs = lastActiveSeconds?.let { (it * 1_000.0).toLong() } ?: 0L,
+            model = info?.str("model")?.takeIf { it.isNotBlank() } ?: res.str("model") ?: existing?.model,
+            provider = info?.str("provider")?.takeIf { it.isNotBlank() } ?: res.str("provider") ?: existing?.provider,
+            updatedAtEpochMs = maxOf(snapshotUpdatedAt, existing?.updatedAtEpochMs ?: 0L),
             lastPreview = preview,
+            pinned = info?.bool("pinned") ?: res.bool("pinned") ?: existing?.pinned ?: false,
         )
     }
 
@@ -1741,10 +1851,156 @@ class RealHermesClient(
         return primitive.contentOrNull.orEmpty()
     }
 
+    private suspend fun persistActiveSession(sessionId: String?) {
+        val nodeId = currentNode?.id ?: return
+        try {
+            onActiveSessionChanged(nodeId, currentProfile, sessionId)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+        }
+    }
+
+    private suspend fun patchPinnedWithFencedRetry(
+        node: GatewayNodeConfig,
+        secret: moe.okay.hermes_master.core.model.GatewayNodeSecret?,
+        sessionId: String,
+        pinned: Boolean,
+    ): Long? {
+        repeat(2) { attempt ->
+            val snapshot = when (val snapRes = restClient.getSessionMutationSnapshot(node, secret, sessionId, currentProfile)) {
+                is RestResult.Success -> snapRes.value
+                is RestResult.NotFound -> return null
+                is RestResult.Unauthorized -> error(snapRes.message)
+                is RestResult.Failure -> error(snapRes.message)
+            }
+            if (!snapshot.exists) {
+                error("Session $sessionId no longer exists")
+            }
+            val patchRes = restClient.patchSessionPinned(
+                node = node,
+                secret = secret,
+                sessionId = sessionId,
+                pinned = pinned,
+                profile = currentProfile,
+                requestId = UUID.randomUUID().toString(),
+                expectedRevision = snapshot.runtimeRevision,
+                expectedGeneration = snapshot.runtimeGeneration,
+            )
+            when (patchRes) {
+                is RestResult.Success -> return patchRes.value.long("revision")
+                is RestResult.NotFound -> return null
+                is RestResult.Unauthorized -> error(patchRes.message)
+                is RestResult.Failure -> {
+                    val isRetryableConflict = attempt == 0 &&
+                        patchRes.httpCode == 409 &&
+                        (
+                            patchRes.message.contains("revision_conflict", ignoreCase = true) ||
+                                patchRes.message.contains("stale_generation", ignoreCase = true)
+                            )
+                    if (!isRetryableConflict) {
+                        error(patchRes.message)
+                    }
+                }
+            }
+        }
+        error("Session update conflicted after retry")
+    }
+
+    private suspend fun mutatePinOverWebSocket(
+        sessionId: String,
+        pinned: Boolean,
+        existing: SessionSummary?,
+    ): Long? {
+        val res = wsClient.callRpc(
+            method = "session.mutate",
+            params = buildJsonObject {
+                put("session_id", sessionId)
+                put("request_id", UUID.randomUUID().toString())
+                put("expected_revision", existing?.revision ?: 0L)
+                existing?.executionGeneration?.let { put("expected_generation", it) }
+                put("operation", "sidebar")
+                put("payload", buildJsonObject { put("pinned", pinned) })
+            },
+        ) as? JsonObject
+        return res?.long("revision")
+    }
+
+    private suspend fun deleteSessionWithFencedRetry(
+        node: GatewayNodeConfig,
+        secret: moe.okay.hermes_master.core.model.GatewayNodeSecret?,
+        sessionId: String,
+    ): Boolean {
+        repeat(2) { attempt ->
+            val snapshot = when (val snapRes = restClient.getSessionMutationSnapshot(node, secret, sessionId, currentProfile)) {
+                is RestResult.Success -> snapRes.value
+                is RestResult.NotFound -> return false
+                is RestResult.Unauthorized -> error(snapRes.message)
+                is RestResult.Failure -> error(snapRes.message)
+            }
+            if (!snapshot.exists) {
+                return true
+            }
+            val delRes = restClient.deleteSession(
+                node = node,
+                secret = secret,
+                sessionId = sessionId,
+                profile = currentProfile,
+                requestId = UUID.randomUUID().toString(),
+                expectedRevision = snapshot.runtimeRevision,
+                expectedGeneration = snapshot.runtimeGeneration,
+            )
+            when (delRes) {
+                is RestResult.Success -> return true
+                is RestResult.NotFound -> {
+                    if (delRes.message.contains("No such API endpoint", ignoreCase = true)) {
+                        return false
+                    }
+                    error(delRes.message)
+                }
+                is RestResult.Unauthorized -> error(delRes.message)
+                is RestResult.Failure -> {
+                    val isRetryableConflict = attempt == 0 &&
+                        delRes.httpCode == 409 &&
+                        (
+                            delRes.message.contains("revision_conflict", ignoreCase = true) ||
+                                delRes.message.contains("stale_generation", ignoreCase = true)
+                            )
+                    if (!isRetryableConflict) {
+                        error(delRes.message)
+                    }
+                }
+            }
+        }
+        error("Session delete conflicted after retry")
+    }
+
+    private suspend fun mutateDeleteOverWebSocket(
+        sessionId: String,
+        existing: SessionSummary?,
+    ) {
+        wsClient.callRpc(
+            method = "session.mutate",
+            params = buildJsonObject {
+                put("session_id", sessionId)
+                put("request_id", UUID.randomUUID().toString())
+                put("expected_revision", existing?.revision ?: 0L)
+                put("expected_generation", existing?.executionGeneration ?: 0L)
+                put("operation", "delete")
+                put("payload", buildJsonObject {})
+            },
+        )
+    }
+
     private fun upsertSessionSummary(summary: SessionSummary) {
         _sessions.update { list ->
             val idx = list.indexOfFirst { it.sessionId == summary.sessionId }
-            if (idx >= 0) list.toMutableList().apply { set(idx, summary) } else listOf(summary) + list
+            val updated = if (idx >= 0) {
+                list.toMutableList().apply { set(idx, summary) }
+            } else {
+                listOf(summary) + list
+            }
+            SessionOrdering.sortForDisplay(updated)
         }
     }
 

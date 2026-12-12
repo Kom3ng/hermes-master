@@ -111,6 +111,16 @@
     <!-- Chat Workbench -->
     <string name="chat_new_session">新建会话</string>
     <string name="chat_sessions_title">会话列表</string>
+    <string name="chat_sessions_pinned_header">已置顶</string>
+    <string name="chat_sessions_recent_header">最近会话</string>
+    <string name="chat_session_actions">会话操作</string>
+    <string name="chat_session_pin">置顶会话</string>
+    <string name="chat_session_unpin">取消置顶</string>
+    <string name="chat_session_delete">删除会话</string>
+    <string name="chat_session_delete_title">删除会话？</string>
+    <string name="chat_session_delete_body">确定要永久删除「%1$s」及其消息记录吗？此操作无法撤销。</string>
+    <string name="chat_session_cron_tag">定时</string>
+    <string name="chat_session_pinned_a11y">已置顶</string>
     <string name="chat_empty_title">开启 Hermes 对话</string>
     <string name="chat_empty_body">输入指令开始交互、输入 / 唤起网关斜杠命令，或触发模拟危险命令以预览 M3 Expressive 安全审批流。</string>
     <string name="chat_empty_body_release">输入指令开始交互，或输入 / 浏览当前网关支持的斜杠命令。</string>
