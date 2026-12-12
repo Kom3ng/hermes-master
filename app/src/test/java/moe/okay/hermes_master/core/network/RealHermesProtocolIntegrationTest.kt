@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayAuthMode
@@ -1216,6 +1217,129 @@ class RealHermesProtocolIntegrationTest {
         assertEquals("4", delReq.url.queryParameter("expected_revision"))
         assertEquals("4", delReq.url.queryParameter("expected_generation"))
         assertNotNull(delReq.url.queryParameter("request_id"))
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realClient_syncsApprovalModeAndSessionYolo_viaConfigRpcAndSessionInfo(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+        val recordedConfigSets = CopyOnWriteArrayList<kotlinx.serialization.json.JsonObject>()
+        var socketRef: WebSocket? = null
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            socketRef = webSocket
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-yolo","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-yolo","title":"YOLO Test","source":"gui","last_active_at":2000.0}],"scope":"stored"}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-yolo","stored_session_id":"s-yolo","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-yolo","last_sequence":0,"subscription_id":"sub-yolo","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"YOLO Test","source":"gui","yolo":false,"approval_mode":"smart"}}}""",
+                                )
+                                "config.get" -> {
+                                    val key = params["key"]?.jsonPrimitive?.content
+                                    if (key == "approvals.mode") {
+                                        webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"value":"smart"}}""")
+                                    }
+                                }
+                                "config.set" -> {
+                                    recordedConfigSets.add(params)
+                                    val key = params["key"]?.jsonPrimitive?.content
+                                    val value = params["value"]?.jsonPrimitive?.content ?: ""
+                                    when (key) {
+                                        "yolo" -> webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"key":"yolo","value":"$value","scope":"session"}}""",
+                                        )
+                                        "approvals.mode" -> webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"key":"approvals.mode","value":"$value"}}""",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-yolo-node",
+            name = "YOLO Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-yolo" }
+            assertEquals(ApprovalMode.SMART, client.approvalMode.first { it == ApprovalMode.SMART })
+
+            val sessionYoloRes = client.setSessionYolo("s-yolo", enabled = true).getOrThrow()
+            assertTrue(sessionYoloRes)
+            assertTrue(client.sessions.value.first { it.sessionId == "s-yolo" }.yolo)
+
+            val offModeRes = client.setApprovalMode(ApprovalMode.OFF).getOrThrow()
+            assertEquals(ApprovalMode.OFF, offModeRes)
+            assertEquals(ApprovalMode.OFF, client.approvalMode.value)
+
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","session_id":"s-yolo","seq":2,"replay_epoch":"ep-yolo","payload":{"session_id":"s-yolo","approval_mode":"manual","yolo":false}}}""",
+            )
+            client.approvalMode.first { it == ApprovalMode.MANUAL }
+            client.sessions.first { list -> list.firstOrNull { it.sessionId == "s-yolo" }?.yolo == false }
+
+            val slashResult = client.dispatchSlashCommand("/yolo on", "s-yolo").getOrThrow()
+            assertTrue(slashResult.notice?.contains("enabled") == true)
+            assertTrue(client.sessions.value.first { it.sessionId == "s-yolo" }.yolo)
+
+            assertTrue(
+                recordedConfigSets.any {
+                    it["key"]?.jsonPrimitive?.content == "yolo" &&
+                        it["session_id"]?.jsonPrimitive?.content == "s-yolo" &&
+                        it["value"]?.jsonPrimitive?.content == "1"
+                },
+            )
+            assertTrue(
+                recordedConfigSets.any {
+                    it["key"]?.jsonPrimitive?.content == "approvals.mode" &&
+                        it["value"]?.jsonPrimitive?.content == "off"
+                },
+            )
+        }
 
         client.disconnect()
     }

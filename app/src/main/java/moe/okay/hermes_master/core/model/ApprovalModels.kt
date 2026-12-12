@@ -1,5 +1,21 @@
 package moe.okay.hermes_master.core.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ApprovalMode(val wireValue: String) {
+    MANUAL("manual"),
+    SMART("smart"),
+    OFF("off");
+
+    companion object {
+        fun fromWire(value: String?): ApprovalMode? {
+            val normalized = value?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.wireValue == normalized }
+        }
+    }
+}
+
 enum class ApprovalPath {
     PATH_A_SERVER_REQUEST,
     PATH_B_CANONICAL_EVENT,

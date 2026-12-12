@@ -30,6 +30,7 @@ data class SessionSummary(
     val updatedAtEpochMs: Long = 0L,
     val lastPreview: String = "",
     val pinned: Boolean = false,
+    val yolo: Boolean = false,
     val replayGapDetected: Boolean = false,
 )
 

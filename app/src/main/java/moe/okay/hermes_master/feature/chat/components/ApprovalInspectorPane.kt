@@ -30,6 +30,7 @@ import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalC
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
@@ -52,6 +53,11 @@ fun ApprovalInspectorPane(
     onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    approvalMode: ApprovalMode = ApprovalMode.MANUAL,
+    sessionYolo: Boolean = false,
+    isUpdatingApprovalPolicy: Boolean = false,
+    onToggleSessionYolo: (Boolean) -> Unit = {},
+    onSelectApprovalMode: (ApprovalMode) -> Unit = {},
     submittingApprovalKeys: Set<String> = emptySet(),
     showMockToggle: Boolean = BuildConfig.DEBUG,
 ) {
@@ -111,6 +117,17 @@ fun ApprovalInspectorPane(
             }
         }
 
+        item("approval_policy") {
+            ApprovalPolicyPanel(
+                approvalMode = approvalMode,
+                sessionYolo = sessionYolo,
+                isConnected = connectionState is ConnectionState.Ready,
+                isUpdating = isUpdatingApprovalPolicy,
+                onToggleSessionYolo = onToggleSessionYolo,
+                onSelectApprovalMode = onSelectApprovalMode,
+            )
+        }
+
         item("approvals_header") {
             Text(
                 text = stringResource(R.string.chat_pending_approvals_title, pendingApprovals.size),
@@ -135,8 +152,14 @@ fun ApprovalInspectorPane(
             }
         } else {
             items(pendingApprovals, key = { it.key }) { approval ->
+                val baseRiskBadge = "${approval.risk.uppercase()} · ${approval.toolName}"
+                val riskBadge = if (approval.smartDenied) {
+                    "${stringResource(R.string.approval_smart_denied_prefix)} · $baseRiskBadge"
+                } else {
+                    baseRiskBadge
+                }
                 HermesDangerApprovalCard(
-                    riskBadge = "${approval.risk.uppercase()} · ${approval.toolName}",
+                    riskBadge = riskBadge,
                     title = stringResource(R.string.approval_title),
                     rationale = approval.description.ifBlank {
                         stringResource(R.string.approval_rationale)

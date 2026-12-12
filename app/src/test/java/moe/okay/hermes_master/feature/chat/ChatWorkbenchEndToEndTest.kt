@@ -22,6 +22,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalPath
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ConnectionState
@@ -340,6 +341,70 @@ class ChatWorkbenchEndToEndTest {
                 }
                 assertEquals("mock-session-1", afterDelete.activeSessionId)
                 assertEquals(listOf("mock-session-1"), afterDelete.sessions.map { it.sessionId })
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun endToEnd_sessionYoloAndSmartApprovalMode_inMockMode(): Unit = runBlocking {
+        val collector = testScope.launch { viewModel.uiState.collect {} }
+        try {
+            withTimeout(5_000L) {
+                viewModel.selectNode(HermesUserPreferences.DEFAULT_MOCK_NODE_ID)
+                viewModel.uiState.first { it.connectionState is ConnectionState.Ready }
+
+                // 1. Arm session YOLO -> dangerous prompt runs immediately without approval card
+                viewModel.setSessionYolo(enabled = true)
+                val armed = viewModel.uiState.first { it.isSessionYolo }
+                assertTrue(armed.isEffectiveYolo)
+
+                viewModel.sendOrDispatch("sudo deploy release")
+                val yoloCompleted = viewModel.uiState.first { state ->
+                    val last = state.messages.lastOrNull()
+                    last != null && last.status == MessageStatus.COMPLETE && last.toolCalls.isNotEmpty()
+                }
+                assertTrue(yoloCompleted.sessionPendingApprovals.isEmpty())
+                assertEquals(
+                    "Auto-approved (YOLO mode)",
+                    yoloCompleted.messages.last().toolCalls.first().resultSummary,
+                )
+
+                // 2. Disarm session YOLO & enable AI Smart Review
+                viewModel.setSessionYolo(enabled = false)
+                viewModel.uiState.first { !it.isSessionYolo }
+                viewModel.setApprovalMode(ApprovalMode.SMART)
+                viewModel.uiState.first { it.approvalMode == ApprovalMode.SMART }
+
+                // 3. Benign flagged command -> auto-approved by Smart AI reviewer
+                val beforeBenign = viewModel.uiState.value.messages.size
+                viewModel.sendOrDispatch("sudo ls -la")
+                val smartAuto = viewModel.uiState.first { state ->
+                    state.messages.size >= beforeBenign + 2 &&
+                        state.messages.last().status == MessageStatus.COMPLETE
+                }
+                assertTrue(smartAuto.sessionPendingApprovals.isEmpty())
+                assertEquals(
+                    "Auto-approved by Smart AI reviewer",
+                    smartAuto.messages.last().toolCalls.first().resultSummary,
+                )
+
+                // 4. Destructive command -> Smart AI blocks & escalates single-use override only
+                viewModel.sendOrDispatch("rm -rf /etc/shadow")
+                val smartDenied = viewModel.uiState.first { it.sessionPendingApprovals.isNotEmpty() }
+                val approval = smartDenied.sessionPendingApprovals.single()
+                assertTrue(approval.smartDenied)
+                assertEquals(
+                    setOf(HermesApprovalDecision.Deny, HermesApprovalDecision.Once),
+                    approval.toAllowedDecisions(),
+                )
+                viewModel.respondApproval(approval.key, HermesApprovalDecision.Deny)
+                viewModel.uiState.first { it.sessionPendingApprovals.isEmpty() }
+
+                // 5. Slash commands /approvals manual -> switches back to manual mode
+                viewModel.sendOrDispatch("/approvals manual")
+                viewModel.uiState.first { it.approvalMode == ApprovalMode.MANUAL }
             }
         } finally {
             collector.cancelAndJoin()

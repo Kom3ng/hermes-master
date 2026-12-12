@@ -71,6 +71,32 @@
     <string name="approval_always">始终允许</string>
     <string name="approval_always_confirm">再次点击以确认“始终允许”</string>
     <string name="approval_always_warning">“始终允许”将在当前节点后续自动放行匹配命令。</string>
+    <string name="approval_smart_denied_prefix">AI 审查拦截</string>
+
+    <!-- Approval Policy & YOLO Mode -->
+    <string name="approval_policy_sheet_title">命令审批与 YOLO 模式</string>
+    <string name="approval_policy_sheet_subtitle">控制当前会话的 YOLO 放行策略与宿主机全局 AI 安全审查。</string>
+    <string name="approval_policy_session_yolo_title">当前会话 YOLO</string>
+    <string name="approval_policy_session_yolo_idle_desc">仅在当前对话内自动批准危险命令，不影响 CLI、TUI 与定时任务。</string>
+    <string name="approval_policy_session_yolo_active_desc">当前会话已开启 YOLO：危险与高风险命令将自动放行，不再弹窗确认。</string>
+    <string name="approval_policy_session_yolo_overridden_desc">全局 YOLO（approvals.mode=off）已开启，所有会话均已处于自动放行状态。</string>
+    <string name="approval_policy_global_title">宿主机全局审批模式 (approvals.mode)</string>
+    <string name="approval_policy_mode_manual_title">手动审批 (manual)</string>
+    <string name="approval_policy_mode_manual_desc">所有高风险或受控命令均暂停执行，等待你在移动端手动确认。</string>
+    <string name="approval_policy_mode_smart_title">AI 智能审查 (smart)</string>
+    <string name="approval_policy_mode_smart_desc">由 Hermes 辅助安全审查模型先评估命令风险：安全命令自动放行，高危或存疑命令拦截并转交人工审批。</string>
+    <string name="approval_policy_mode_off_title">全局 YOLO (off)</string>
+    <string name="approval_policy_mode_off_desc">持久化写入宿主机 config.yaml（approvals.mode=off），所有会话、CLI、TUI 与定时任务均免审批。</string>
+    <string name="approval_policy_disconnected_hint">请先连接网关节点后再修改实时审批策略。</string>
+    <string name="approval_policy_action_manual_a11y">命令审批策略：手动审批（点击配置）</string>
+    <string name="approval_policy_action_smart_a11y">命令审批策略：AI 智能审查已开启</string>
+    <string name="approval_policy_action_session_yolo_a11y">当前会话已开启 YOLO（点击配置）</string>
+    <string name="approval_policy_action_global_yolo_a11y">全局 YOLO 已开启（全部免审批）</string>
+    <string name="approval_policy_notice_session_yolo_on">当前会话已开启 YOLO</string>
+    <string name="approval_policy_notice_session_yolo_off">当前会话已关闭 YOLO</string>
+    <string name="approval_policy_notice_mode_applied">全局审批模式已切换为 %1$s</string>
+    <string name="settings_approvals_section">命令审批与 AI 自动审查</string>
+    <string name="settings_approvals_session_hint">提示：如需仅对单个对话临时开启 YOLO（不改写宿主机 config.yaml），请使用对话页右上角的策略图标。</string>
 
     <!-- Empty & Error State Views -->
     <string name="empty_default_title">尚未配置网关节点</string>

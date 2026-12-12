@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.HermesUserPreferences
@@ -25,6 +26,7 @@ private data class ClientChatSnapshot(
     val activeSessionId: String?,
     val messagesBySession: Map<String, List<ChatMessage>>,
     val pendingApprovals: List<PendingApproval>,
+    val approvalMode: ApprovalMode,
     val slashCommands: List<SlashCommandItem>,
 )
 
@@ -35,6 +37,7 @@ private data class LocalChatControls(
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),
     val mutatingSessionIds: Set<String> = emptySet(),
+    val isUpdatingApprovalPolicy: Boolean = false,
 )
 
 class ChatViewModel(
@@ -57,12 +60,17 @@ class ChatViewModel(
                 activeSessionId = activeSessionId,
                 messagesBySession = messagesBySession,
                 pendingApprovals = pendingApprovals,
+                approvalMode = ApprovalMode.MANUAL,
                 slashCommands = emptyList(),
             )
         },
+        repository.observeFromActiveClient { it.approvalMode },
         repository.observeFromActiveClient { it.slashCommands },
-    ) { snapshot, slashCommands ->
-        snapshot.copy(slashCommands = slashCommands)
+    ) { snapshot, approvalMode, slashCommands ->
+        snapshot.copy(
+            approvalMode = approvalMode,
+            slashCommands = slashCommands,
+        )
     }
 
     val uiState: StateFlow<ChatUiState> = combine(
@@ -105,6 +113,8 @@ class ChatViewModel(
             messages = messages,
             pendingApprovals = activeApprovals,
             sessionPendingApprovals = sessionApprovals,
+            approvalMode = snap.approvalMode,
+            isUpdatingApprovalPolicy = local.isUpdatingApprovalPolicy,
             slashCommands = snap.slashCommands,
             slashSuggestions = suggestions,
             showSlashPalette = local.showSlashPalette,
@@ -338,6 +348,52 @@ class ChatViewModel(
             localControls.update {
                 it.copy(submittingApprovalKeys = it.submittingApprovalKeys - approvalKey)
             }
+        }
+    }
+
+    fun setSessionYolo(enabled: Boolean, notice: String? = null) {
+        if (localControls.value.isUpdatingApprovalPolicy) return
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null, isUpdatingApprovalPolicy = true) }
+            val client = repository.activeClient.value
+            val sessionId = uiState.value.activeSessionId
+                ?: client.createSession().getOrElse { err ->
+                    localControls.update {
+                        it.copy(
+                            isUpdatingApprovalPolicy = false,
+                            errorBanner = err.message ?: "Unable to create session for YOLO",
+                        )
+                    }
+                    return@launch
+                }.sessionId
+
+            client.setSessionYolo(sessionId, enabled)
+                .onSuccess {
+                    if (!notice.isNullOrBlank()) {
+                        localControls.update { it.copy(slashOutputNotice = notice) }
+                    }
+                }
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to update session YOLO") }
+                }
+            localControls.update { it.copy(isUpdatingApprovalPolicy = false) }
+        }
+    }
+
+    fun setApprovalMode(mode: ApprovalMode, notice: String? = null) {
+        if (localControls.value.isUpdatingApprovalPolicy) return
+        viewModelScope.launch {
+            localControls.update { it.copy(errorBanner = null, isUpdatingApprovalPolicy = true) }
+            repository.activeClient.value.setApprovalMode(mode)
+                .onSuccess {
+                    if (!notice.isNullOrBlank()) {
+                        localControls.update { it.copy(slashOutputNotice = notice) }
+                    }
+                }
+                .onFailure { err ->
+                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to update approval mode") }
+                }
+            localControls.update { it.copy(isUpdatingApprovalPolicy = false) }
         }
     }
 }

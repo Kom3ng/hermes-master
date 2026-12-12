@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
 import moe.okay.hermes_master.core.model.ConnectionState
@@ -27,6 +28,8 @@ data class SettingsUiState(
     val preferences: HermesUserPreferences = HermesUserPreferences(),
     val configuredSecretNodeIds: Set<String> = emptySet(),
     val connectionState: ConnectionState = ConnectionState.Idle,
+    val approvalMode: ApprovalMode = ApprovalMode.MANUAL,
+    val isUpdatingApprovalMode: Boolean = false,
     val isNodeEditorOpen: Boolean = false,
     val editingNode: GatewayNodeConfig? = null,
     val diagnostics: ConnectionDiagnostics? = null,
@@ -45,23 +48,28 @@ class SettingsViewModel(
         val editingNode: GatewayNodeConfig? = null,
         val diagnostics: ConnectionDiagnostics? = null,
         val isRunningDiagnostics: Boolean = false,
+        val isUpdatingApprovalMode: Boolean = false,
         val errorBanner: String? = null,
         val noticeBanner: String? = null,
     )
 
     private val localState = MutableStateFlow(LocalSettingsState())
     private val connectionFlow = repository.activeClient.flatMapLatest { it.connectionState }
+    private val approvalModeFlow = repository.activeClient.flatMapLatest { it.approvalMode }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         repository.preferences,
         repository.configuredSecretNodeIds,
         connectionFlow,
+        approvalModeFlow,
         localState,
-    ) { prefs, secretNodeIds, connState, local ->
+    ) { prefs, secretNodeIds, connState, approvalMode, local ->
         SettingsUiState(
             preferences = prefs,
             configuredSecretNodeIds = secretNodeIds,
             connectionState = connState,
+            approvalMode = approvalMode,
+            isUpdatingApprovalMode = local.isUpdatingApprovalMode,
             isNodeEditorOpen = local.isNodeEditorOpen,
             editingNode = local.editingNode,
             diagnostics = local.diagnostics,
@@ -139,6 +147,21 @@ class SettingsViewModel(
         viewModelScope.launch {
             repository.updateActiveProfile(profile)
             localState.update { it.copy(noticeBanner = appliedNotice) }
+        }
+    }
+
+    fun updateApprovalMode(mode: ApprovalMode, appliedNotice: String) {
+        if (localState.value.isUpdatingApprovalMode) return
+        viewModelScope.launch {
+            localState.update { it.copy(isUpdatingApprovalMode = true, errorBanner = null) }
+            repository.activeClient.value.setApprovalMode(mode)
+                .onSuccess {
+                    localState.update { it.copy(noticeBanner = appliedNotice) }
+                }
+                .onFailure { err ->
+                    localState.update { it.copy(errorBanner = err.message ?: "Failed to update approval mode") }
+                }
+            localState.update { it.copy(isUpdatingApprovalMode = false) }
         }
     }
 

@@ -71,6 +71,32 @@
     <string name="approval_always">Always allow</string>
     <string name="approval_always_confirm">Tap again to confirm Always Allow</string>
     <string name="approval_always_warning">Always Allow grants future matching commands automatically for this node.</string>
+    <string name="approval_smart_denied_prefix">AI BLOCKED</string>
+
+    <!-- Approval Policy & YOLO Mode -->
+    <string name="approval_policy_sheet_title">Command Approvals &amp; YOLO</string>
+    <string name="approval_policy_sheet_subtitle">Control per-session YOLO bypass and host-wide AI command review.</string>
+    <string name="approval_policy_session_yolo_title">Session YOLO</string>
+    <string name="approval_policy_session_yolo_idle_desc">Auto-approve flagged commands in this conversation only. CLI, TUI, and cron stay unchanged.</string>
+    <string name="approval_policy_session_yolo_active_desc">YOLO is armed for this session: flagged commands run without confirmation prompts.</string>
+    <string name="approval_policy_session_yolo_overridden_desc">Global YOLO (approvals.mode=off) is active, so every session already auto-approves.</string>
+    <string name="approval_policy_global_title">Host Approval Mode (approvals.mode)</string>
+    <string name="approval_policy_mode_manual_title">Manual Approval</string>
+    <string name="approval_policy_mode_manual_desc">Every dangerous or flagged command pauses for your explicit confirmation.</string>
+    <string name="approval_policy_mode_smart_title">AI Smart Review (smart)</string>
+    <string name="approval_policy_mode_smart_desc">Hermes auxiliary guardian LLM assesses flagged commands first: safe commands auto-run, risky ones are blocked or escalated to you.</string>
+    <string name="approval_policy_mode_off_title">Global YOLO (off)</string>
+    <string name="approval_policy_mode_off_desc">Persists approvals.mode=off in host config.yaml. Bypasses approvals across all sessions, CLI, TUI, and cron.</string>
+    <string name="approval_policy_disconnected_hint">Connect to a gateway node to change live approval policies.</string>
+    <string name="approval_policy_action_manual_a11y">Command approvals: Manual (tap to configure)</string>
+    <string name="approval_policy_action_smart_a11y">Command approvals: AI Smart Review active</string>
+    <string name="approval_policy_action_session_yolo_a11y">Session YOLO active (tap to configure)</string>
+    <string name="approval_policy_action_global_yolo_a11y">Global YOLO active: approvals off</string>
+    <string name="approval_policy_notice_session_yolo_on">Session YOLO enabled for this conversation</string>
+    <string name="approval_policy_notice_session_yolo_off">Session YOLO disabled</string>
+    <string name="approval_policy_notice_mode_applied">Host approval mode set to %1$s</string>
+    <string name="settings_approvals_section">Command Approvals &amp; AI Review</string>
+    <string name="settings_approvals_session_hint">Tip: Toggle single-session YOLO from the bolt/shield button in the Chat top bar without changing host config.yaml.</string>
 
     <!-- Empty & Error State Views -->
     <string name="empty_default_title">No gateway nodes configured</string>

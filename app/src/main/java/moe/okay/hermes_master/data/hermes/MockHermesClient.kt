@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalPath
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
@@ -67,6 +68,9 @@ class MockHermesClient(
 
     private val _pendingApprovals = MutableStateFlow<List<PendingApproval>>(emptyList())
     override val pendingApprovals: StateFlow<List<PendingApproval>> = _pendingApprovals.asStateFlow()
+
+    private val _approvalMode = MutableStateFlow(ApprovalMode.MANUAL)
+    override val approvalMode: StateFlow<ApprovalMode> = _approvalMode.asStateFlow()
 
     private val _inboxItems = MutableStateFlow(seedInbox())
     override val inboxItems: StateFlow<List<InboxItem>> = _inboxItems.asStateFlow()
@@ -250,53 +254,90 @@ class MockHermesClient(
             }
 
             if (dangerous) {
-                val approvalKey = "mock-appr-${UUID.randomUUID().toString().take(8)}"
-                val verdictDeferred = CompletableDeferred<ApprovalChoice>()
-                pendingVerdicts[approvalKey] = verdictDeferred
-                val approval = PendingApproval(
-                    key = approvalKey,
-                    path = if (usePathB) ApprovalPath.PATH_B_CANONICAL_EVENT else ApprovalPath.PATH_A_SERVER_REQUEST,
-                    sessionId = sessionId,
-                    requestId = if (!usePathB) approvalKey else null,
-                    promptId = if (usePathB) approvalKey else null,
-                    serverRpcId = if (!usePathB) "srq-$approvalKey" else null,
-                    executionGeneration = if (usePathB) 2L else null,
-                    toolName = "shell_exec",
-                    kind = "command",
-                    command = text.trim(),
-                    description = "High-impact remote action requires explicit operator approval before execution.",
-                    risk = "critical",
-                )
-                _pendingApprovals.update { it + approval }
+                val sessionYolo = _sessions.value.firstOrNull { it.sessionId == sessionId }?.yolo == true
+                val effectiveYolo = _approvalMode.value == ApprovalMode.OFF || sessionYolo
+                val smartVerdict = when {
+                    effectiveYolo -> "yolo"
+                    _approvalMode.value == ApprovalMode.SMART -> evaluateMockSmartVerdict(text)
+                    else -> "escalate"
+                }
 
-                val verdict = verdictDeferred.await()
-                _pendingApprovals.update { list -> list.filterNot { it.key == approvalKey } }
-
-                if (verdict == ApprovalChoice.DENY) {
+                if (smartVerdict == "yolo" || smartVerdict == "approve") {
+                    if (stepDelayMs > 0) delay(stepDelayMs)
+                    val summary = if (smartVerdict == "yolo") {
+                        "Auto-approved (YOLO mode)"
+                    } else {
+                        "Auto-approved by Smart AI reviewer"
+                    }
                     updateAssistant(sessionId, assistantId) { msg ->
                         msg.copy(
                             toolCalls = msg.toolCalls.map {
-                                it.copy(status = ToolCallStatus.FAILED, resultSummary = "Denied by operator")
+                                it.copy(
+                                    status = ToolCallStatus.COMPLETED,
+                                    progressPercent = 100,
+                                    durationSeconds = 0.24,
+                                    resultSummary = summary,
+                                )
                             },
-                            content = "Command blocked (`deny`). No changes were executed on the remote host.",
-                            status = MessageStatus.COMPLETE,
-                            usage = TokenUsage(inputTokens = 412, outputTokens = 28, reasoningTokens = 64),
                         )
                     }
-                    return@launch
-                }
-
-                updateAssistant(sessionId, assistantId) { msg ->
-                    msg.copy(
-                        toolCalls = msg.toolCalls.map {
-                            it.copy(
-                                status = ToolCallStatus.COMPLETED,
-                                progressPercent = 100,
-                                durationSeconds = 0.42,
-                                resultSummary = "Approved (${verdict.wireValue}) & completed safely",
-                            )
+                } else {
+                    val isSmartDenied = smartVerdict == "deny"
+                    val approvalKey = "mock-appr-${UUID.randomUUID().toString().take(8)}"
+                    val verdictDeferred = CompletableDeferred<ApprovalChoice>()
+                    pendingVerdicts[approvalKey] = verdictDeferred
+                    val approval = PendingApproval(
+                        key = approvalKey,
+                        path = if (usePathB) ApprovalPath.PATH_B_CANONICAL_EVENT else ApprovalPath.PATH_A_SERVER_REQUEST,
+                        sessionId = sessionId,
+                        requestId = if (!usePathB) approvalKey else null,
+                        promptId = if (usePathB) approvalKey else null,
+                        serverRpcId = if (!usePathB) "srq-$approvalKey" else null,
+                        executionGeneration = if (usePathB) 2L else null,
+                        toolName = "shell_exec",
+                        kind = "command",
+                        command = text.trim(),
+                        description = if (isSmartDenied) {
+                            "AI guardian flagged this command as high-risk (DENY). Single-use manual override requires explicit operator decision."
+                        } else {
+                            "High-impact remote action requires explicit operator approval before execution."
                         },
+                        risk = "critical",
+                        allowSession = !isSmartDenied,
+                        allowPermanent = !isSmartDenied,
+                        smartDenied = isSmartDenied,
                     )
+                    _pendingApprovals.update { it + approval }
+
+                    val verdict = verdictDeferred.await()
+                    _pendingApprovals.update { list -> list.filterNot { it.key == approvalKey } }
+
+                    if (verdict == ApprovalChoice.DENY) {
+                        updateAssistant(sessionId, assistantId) { msg ->
+                            msg.copy(
+                                toolCalls = msg.toolCalls.map {
+                                    it.copy(status = ToolCallStatus.FAILED, resultSummary = "Denied by operator")
+                                },
+                                content = "Command blocked (`deny`). No changes were executed on the remote host.",
+                                status = MessageStatus.COMPLETE,
+                                usage = TokenUsage(inputTokens = 412, outputTokens = 28, reasoningTokens = 64),
+                            )
+                        }
+                        return@launch
+                    }
+
+                    updateAssistant(sessionId, assistantId) { msg ->
+                        msg.copy(
+                            toolCalls = msg.toolCalls.map {
+                                it.copy(
+                                    status = ToolCallStatus.COMPLETED,
+                                    progressPercent = 100,
+                                    durationSeconds = 0.42,
+                                    resultSummary = "Approved (${verdict.wireValue}) & completed safely",
+                                )
+                            },
+                        )
+                    }
                 }
             } else {
                 if (stepDelayMs > 0) delay(stepDelayMs)
@@ -390,6 +431,30 @@ class MockHermesClient(
         return Result.success(Unit)
     }
 
+    override suspend fun refreshApprovalMode(): Result<ApprovalMode> = Result.success(_approvalMode.value)
+
+    override suspend fun setApprovalMode(mode: ApprovalMode): Result<ApprovalMode> {
+        val previous = _approvalMode.value
+        _approvalMode.value = mode
+        if (mode == ApprovalMode.OFF) {
+            _sessions.update { list -> list.map { it.copy(yolo = true) } }
+        } else if (previous == ApprovalMode.OFF) {
+            _sessions.update { list -> list.map { it.copy(yolo = false) } }
+        }
+        return Result.success(mode)
+    }
+
+    override suspend fun setSessionYolo(sessionId: String, enabled: Boolean): Result<Boolean> {
+        if (_sessions.value.none { it.sessionId == sessionId }) {
+            return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
+        }
+        val effective = enabled || _approvalMode.value == ApprovalMode.OFF
+        _sessions.update { list ->
+            list.map { if (it.sessionId == sessionId) it.copy(yolo = effective) else it }
+        }
+        return Result.success(enabled)
+    }
+
     override suspend fun fetchSlashSuggestions(
         prefix: String,
         sessionId: String?,
@@ -405,13 +470,59 @@ class MockHermesClient(
     override suspend fun dispatchSlashCommand(
         command: String,
         sessionId: String?,
-    ): Result<SlashDispatchResult> = Result.success(
-        SlashDispatchResult(
-            type = "exec",
-            output = "Mock executed `$command` on profile default",
-            display = command,
-        ),
-    )
+    ): Result<SlashDispatchResult> {
+        val trimmed = command.trim()
+        val splitIdx = trimmed.indexOfFirst { it.isWhitespace() }
+        val name = (if (splitIdx > 0) trimmed.substring(0, splitIdx) else trimmed).lowercase()
+        val arg = if (splitIdx > 0) trimmed.substring(splitIdx).trim() else ""
+
+        if (name == "/yolo") {
+            val tokens = arg.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.firstOrNull()?.equals("global", ignoreCase = true) == true) {
+                val enable = when (tokens.getOrNull(1)?.lowercase()) {
+                    null -> _approvalMode.value != ApprovalMode.OFF
+                    "1", "true", "on" -> true
+                    "0", "false", "off" -> false
+                    else -> return Result.failure(IllegalArgumentException("Usage: /yolo global [on|off]"))
+                }
+                setApprovalMode(if (enable) ApprovalMode.OFF else ApprovalMode.MANUAL)
+                val notice = "Global YOLO ${if (enable) "enabled" else "disabled"} (Mock)"
+                return Result.success(SlashDispatchResult(type = "exec", output = notice, notice = notice, display = trimmed))
+            }
+            val targetSid = sessionId ?: _activeSessionId.value
+                ?: return Result.failure(IllegalStateException("No active session"))
+            val current = _sessions.value.firstOrNull { it.sessionId == targetSid }?.yolo ?: false
+            val next = when (tokens.firstOrNull()?.lowercase()) {
+                null -> !current
+                "1", "true", "on" -> true
+                "0", "false", "off" -> false
+                else -> return Result.failure(IllegalArgumentException("Usage: /yolo [on|off]"))
+            }
+            setSessionYolo(targetSid, next)
+            val notice = "Session YOLO ${if (next) "enabled" else "disabled"} (Mock)"
+            return Result.success(SlashDispatchResult(type = "exec", output = notice, notice = notice, display = trimmed))
+        }
+
+        if (name == "/approvals") {
+            if (arg.isEmpty()) {
+                val notice = "Approval mode: ${_approvalMode.value.wireValue} (manual | smart | off)"
+                return Result.success(SlashDispatchResult(type = "exec", output = notice, notice = notice, display = trimmed))
+            }
+            val mode = ApprovalMode.fromWire(arg)
+                ?: return Result.failure(IllegalArgumentException("Unknown approval mode: $arg"))
+            setApprovalMode(mode)
+            val notice = "Approval mode set to ${mode.wireValue} (Mock)"
+            return Result.success(SlashDispatchResult(type = "exec", output = notice, notice = notice, display = trimmed))
+        }
+
+        return Result.success(
+            SlashDispatchResult(
+                type = "exec",
+                output = "Mock executed `$command` on profile default",
+                display = command,
+            ),
+        )
+    }
 
     override suspend fun refreshInbox(): Result<List<InboxItem>> = Result.success(_inboxItems.value)
 
@@ -843,10 +954,21 @@ class MockHermesClient(
             ),
         )
 
+        private fun evaluateMockSmartVerdict(prompt: String): String {
+            val lower = prompt.lowercase()
+            return when {
+                listOf("rm -rf", "drop ", "wipe", "mkfs", "smart_deny").any { it in lower } -> "deny"
+                listOf("escalate", "deploy", "migrate", "/danger").any { it in lower } -> "escalate"
+                else -> "approve"
+            }
+        }
+
         private fun seedSlashCommands(): List<SlashCommandItem> = listOf(
             SlashCommandItem("/help", "/help", "List available gateway slash commands"),
             SlashCommandItem("/status", "/status", "Inspect gateway & active model telemetry"),
             SlashCommandItem("/compress", "/compress", "Summarize older context to reduce token load"),
+            SlashCommandItem("/yolo", "/yolo", "Toggle YOLO auto-approve for this session or globally"),
+            SlashCommandItem("/approvals", "/approvals", "Show or set global approval mode (manual | smart | off)"),
             SlashCommandItem("/danger", "/danger", "Simulate dangerous shell approval flow"),
         )
     }

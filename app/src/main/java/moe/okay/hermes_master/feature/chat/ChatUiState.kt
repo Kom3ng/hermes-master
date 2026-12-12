@@ -4,6 +4,7 @@ import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.designsystem.components.HermesConnectionStatus
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ConnectionState
@@ -25,6 +26,8 @@ data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val pendingApprovals: List<PendingApproval> = emptyList(),
     val sessionPendingApprovals: List<PendingApproval> = emptyList(),
+    val approvalMode: ApprovalMode = ApprovalMode.MANUAL,
+    val isUpdatingApprovalPolicy: Boolean = false,
     val slashCommands: List<SlashCommandItem> = emptyList(),
     val slashSuggestions: List<SlashCommandItem> = emptyList(),
     val showSlashPalette: Boolean = false,
@@ -34,7 +37,13 @@ data class ChatUiState(
     val submittingApprovalKeys: Set<String> = emptySet(),
     val mutatingSessionIds: Set<String> = emptySet(),
     val sessionTokenTotals: TokenUsage = TokenUsage(),
-)
+) {
+    val isSessionYolo: Boolean
+        get() = activeSession?.yolo == true
+
+    val isEffectiveYolo: Boolean
+        get() = approvalMode == ApprovalMode.OFF || isSessionYolo
+}
 
 fun ConnectionState.toBadgeStatus(): HermesConnectionStatus = when (this) {
     is ConnectionState.Ready -> if (isMock) HermesConnectionStatus.Mock else HermesConnectionStatus.Connected

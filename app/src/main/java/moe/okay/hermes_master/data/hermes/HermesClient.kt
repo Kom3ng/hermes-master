@@ -2,6 +2,7 @@ package moe.okay.hermes_master.data.hermes
 
 import kotlinx.coroutines.flow.StateFlow
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
 import moe.okay.hermes_master.core.model.ConnectionState
@@ -29,6 +30,7 @@ interface HermesClient {
     val activeSessionId: StateFlow<String?>
     val messagesBySession: StateFlow<Map<String, List<ChatMessage>>>
     val pendingApprovals: StateFlow<List<PendingApproval>>
+    val approvalMode: StateFlow<ApprovalMode>
     val inboxItems: StateFlow<List<InboxItem>>
     val cronJobs: StateFlow<List<CronJob>>
     val skills: StateFlow<List<SkillItem>>
@@ -52,6 +54,10 @@ interface HermesClient {
     suspend fun interruptSession(sessionId: String): Result<Unit>
     suspend fun steerSession(sessionId: String, text: String): Result<Unit>
     suspend fun respondApproval(approvalKey: String, choice: ApprovalChoice, reason: String? = null): Result<Unit>
+
+    suspend fun refreshApprovalMode(): Result<ApprovalMode>
+    suspend fun setApprovalMode(mode: ApprovalMode): Result<ApprovalMode>
+    suspend fun setSessionYolo(sessionId: String, enabled: Boolean): Result<Boolean>
 
     suspend fun fetchSlashSuggestions(prefix: String, sessionId: String? = null): Result<List<SlashCommandItem>>
     suspend fun dispatchSlashCommand(command: String, sessionId: String? = null): Result<SlashDispatchResult>

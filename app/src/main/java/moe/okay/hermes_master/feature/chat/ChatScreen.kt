@@ -33,9 +33,11 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
@@ -89,12 +91,14 @@ import moe.okay.hermes_master.core.designsystem.components.HermesReconnectingBan
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.MessageStatus
 import moe.okay.hermes_master.feature.chat.components.ApprovalInspectorPane
+import moe.okay.hermes_master.feature.chat.components.ApprovalPolicyPanel
 import moe.okay.hermes_master.feature.chat.components.ChatComposerBar
 import moe.okay.hermes_master.feature.chat.components.ChatMarkdownView
 import moe.okay.hermes_master.feature.chat.components.NodeSwitcherSection
@@ -143,6 +147,8 @@ fun ChatRoute(
         onSteerTurn = chatViewModel::steerActiveTurn,
         onStopStreaming = chatViewModel::interruptActiveTurn,
         onApprovalDecision = chatViewModel::respondApproval,
+        onToggleSessionYolo = { enabled, notice -> chatViewModel.setSessionYolo(enabled, notice) },
+        onSelectApprovalMode = { mode, notice -> chatViewModel.setApprovalMode(mode, notice) },
         onOpenSettings = onOpenSettings,
         onOpenDiagnostics = { onOpenDiagnostics(uiState.activeNode?.id) },
         modifier = modifier,
@@ -171,6 +177,8 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSessionYolo: (Boolean, String) -> Unit = { _, _ -> },
+    onSelectApprovalMode: (ApprovalMode, String) -> Unit = { _, _ -> },
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
@@ -188,8 +196,22 @@ fun ChatScreen(
 
     var showInspectorPane by rememberSaveable { mutableStateOf(isExpanded) }
     var showNodeBottomSheet by rememberSaveable { mutableStateOf(false) }
+    var showApprovalPolicySheet by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    val yoloOnNotice = stringResource(R.string.approval_policy_notice_session_yolo_on)
+    val yoloOffNotice = stringResource(R.string.approval_policy_notice_session_yolo_off)
+    val manualModeNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.MANUAL.wireValue)
+    val smartModeNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.SMART.wireValue)
+    val offModeNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.OFF.wireValue)
+    val modeNotice: (ApprovalMode) -> String = { mode ->
+        when (mode) {
+            ApprovalMode.MANUAL -> manualModeNotice
+            ApprovalMode.SMART -> smartModeNotice
+            ApprovalMode.OFF -> offModeNotice
+        }
+    }
 
     val detailPaneContent: @Composable () -> Unit = {
         ChatDetailScaffold(
@@ -199,6 +221,7 @@ fun ChatScreen(
             showInspectorToggle = true,
             onOpenDrawer = { scope.launch { drawerState.open() } },
             onOpenNodeSwitcher = { showNodeBottomSheet = true },
+            onOpenApprovalPolicy = { showApprovalPolicySheet = true },
             onToggleInspector = {
                 if (isExpanded) {
                     showInspectorPane = !showInspectorPane
@@ -309,6 +332,15 @@ fun ChatScreen(
                             onToggleMockMode = onToggleMockMode,
                             onApprovalDecision = onApprovalDecision,
                             onOpenDiagnostics = onOpenDiagnostics,
+                            approvalMode = uiState.approvalMode,
+                            sessionYolo = uiState.isSessionYolo,
+                            isUpdatingApprovalPolicy = uiState.isUpdatingApprovalPolicy,
+                            onToggleSessionYolo = { enabled ->
+                                onToggleSessionYolo(enabled, if (enabled) yoloOnNotice else yoloOffNotice)
+                            },
+                            onSelectApprovalMode = { mode ->
+                                onSelectApprovalMode(mode, modeNotice(mode))
+                            },
                             showMockToggle = showDebugFeatures,
                         )
                     }
@@ -350,6 +382,45 @@ fun ChatScreen(
                         },
                     )
                 }
+            }
+        }
+    }
+
+    if (showApprovalPolicySheet) {
+        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Expanded)
+        ModalBottomSheet(
+            onDismissRequest = { showApprovalPolicySheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.approval_policy_sheet_title),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = stringResource(R.string.approval_policy_sheet_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ApprovalPolicyPanel(
+                    approvalMode = uiState.approvalMode,
+                    sessionYolo = uiState.isSessionYolo,
+                    isConnected = uiState.connectionState is ConnectionState.Ready,
+                    isUpdating = uiState.isUpdatingApprovalPolicy,
+                    onToggleSessionYolo = { enabled ->
+                        onToggleSessionYolo(enabled, if (enabled) yoloOnNotice else yoloOffNotice)
+                    },
+                    onSelectApprovalMode = { mode ->
+                        onSelectApprovalMode(mode, modeNotice(mode))
+                    },
+                )
             }
         }
     }
@@ -403,6 +474,7 @@ private fun ChatDetailScaffold(
     showInspectorToggle: Boolean,
     onOpenDrawer: () -> Unit,
     onOpenNodeSwitcher: () -> Unit,
+    onOpenApprovalPolicy: () -> Unit,
     onToggleInspector: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -518,6 +590,11 @@ private fun ChatDetailScaffold(
                                 .clickable(onClick = onOpenNodeSwitcher),
                         )
                     }
+                    ApprovalPolicyTopBarButton(
+                        approvalMode = uiState.approvalMode,
+                        sessionYolo = uiState.isSessionYolo,
+                        onClick = onOpenApprovalPolicy,
+                    )
                     if (showInspectorToggle) {
                         IconButton(onClick = onToggleInspector) {
                             BadgedBox(
@@ -568,8 +645,14 @@ private fun ChatDetailScaffold(
                         ) {
                             uiState.sessionPendingApprovals.forEach { approval ->
                                 key(approval.key) {
+                                    val baseRiskBadge = "${approval.risk.uppercase()} · ${approval.toolName}"
+                                    val riskBadge = if (approval.smartDenied) {
+                                        "${stringResource(R.string.approval_smart_denied_prefix)} · $baseRiskBadge"
+                                    } else {
+                                        baseRiskBadge
+                                    }
                                     HermesDangerApprovalCard(
-                                        riskBadge = "${approval.risk.uppercase()} · ${approval.toolName}",
+                                        riskBadge = riskBadge,
                                         title = stringResource(R.string.approval_title),
                                         rationale = approval.description.ifBlank {
                                             stringResource(R.string.approval_rationale)
@@ -816,6 +899,63 @@ private fun ChatDetailScaffold(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalPolicyTopBarButton(
+    approvalMode: ApprovalMode,
+    sessionYolo: Boolean,
+    onClick: () -> Unit,
+) {
+    val extended = HermesTheme.extendedColors
+    val a11yLabel = stringResource(
+        when {
+            approvalMode == ApprovalMode.OFF -> R.string.approval_policy_action_global_yolo_a11y
+            sessionYolo -> R.string.approval_policy_action_session_yolo_a11y
+            approvalMode == ApprovalMode.SMART -> R.string.approval_policy_action_smart_a11y
+            else -> R.string.approval_policy_action_manual_a11y
+        },
+    )
+    when {
+        approvalMode == ApprovalMode.OFF -> {
+            FilledTonalIconButton(
+                onClick = onClick,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = extended.dangerApprovalContainer,
+                    contentColor = extended.dangerApproval,
+                ),
+            ) {
+                Icon(imageVector = HermesIcons.Yolo, contentDescription = a11yLabel)
+            }
+        }
+        sessionYolo -> {
+            FilledTonalIconButton(
+                onClick = onClick,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = extended.warningContainer,
+                    contentColor = extended.warning,
+                ),
+            ) {
+                Icon(imageVector = HermesIcons.Yolo, contentDescription = a11yLabel)
+            }
+        }
+        approvalMode == ApprovalMode.SMART -> {
+            FilledTonalIconButton(
+                onClick = onClick,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = extended.thinkingContainer,
+                    contentColor = extended.thinkingAccent,
+                ),
+            ) {
+                Icon(imageVector = HermesIcons.SmartApproval, contentDescription = a11yLabel)
+            }
+        }
+        else -> {
+            IconButton(onClick = onClick) {
+                Icon(imageVector = HermesIcons.Security, contentDescription = a11yLabel)
             }
         }
     }

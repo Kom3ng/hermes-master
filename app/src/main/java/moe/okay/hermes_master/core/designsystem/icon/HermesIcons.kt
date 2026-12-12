@@ -128,6 +128,8 @@ object HermesIcons {
 
     val DangerShield: ImageVector = Icons.Rounded.Shield
     val Security: ImageVector = Icons.Rounded.Security
+    val Yolo: ImageVector = Icons.Rounded.Bolt
+    val SmartApproval: ImageVector = Icons.Rounded.VerifiedUser
     val Warning: ImageVector = Icons.Rounded.WarningAmber
     val Error: ImageVector = Icons.Rounded.ErrorOutline
     val Terminal: ImageVector = Icons.Rounded.Terminal

@@ -28,6 +28,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import moe.okay.hermes_master.core.model.ApprovalChoice
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
@@ -112,6 +113,9 @@ class RealHermesClient(
     override val connectionState: StateFlow<ConnectionState> = wsClient.connectionState
     override val pendingApprovals: StateFlow<List<PendingApproval>> = approvalStateMachine.approvals
 
+    private val _approvalMode = MutableStateFlow(ApprovalMode.MANUAL)
+    override val approvalMode: StateFlow<ApprovalMode> = _approvalMode.asStateFlow()
+
     private val _inboxItems = MutableStateFlow<List<InboxItem>>(emptyList())
     override val inboxItems: StateFlow<List<InboxItem>> = _inboxItems.asStateFlow()
 
@@ -177,6 +181,7 @@ class RealHermesClient(
         _sessions.value = emptyList()
         _activeSessionId.value = null
         _messagesBySession.value = emptyMap()
+        _approvalMode.value = ApprovalMode.MANUAL
         turnAccumulators.clear()
         subscribedSessions.clear()
         approvalStateMachine.clearAll()
@@ -206,6 +211,11 @@ class RealHermesClient(
                         )
                         if (!targetSessionId.isNullOrBlank()) {
                             openSessionInternal(targetSessionId, persistSelection = false)
+                        }
+                        scopedScope?.launch {
+                            if (refreshApprovalMode().isFailure) {
+                                // Older gateways may omit config.get approvals.mode; snapshot/session.info still updates it.
+                            }
                         }
                     }
 
@@ -262,12 +272,16 @@ class RealHermesClient(
             error("Failed to fetch session list from gateway")
         }
 
+        val existingYoloById = _sessions.value.associate { it.sessionId to it.yolo }
+        val defaultYolo = _approvalMode.value == ApprovalMode.OFF
         val liveItems = parseSessionListItems(liveRes)
         val storedItems = parseSessionListItems(storedRes)
         val mergedById = LinkedHashMap<String, SessionSummary>()
 
         liveItems.forEach { item ->
-            mergedById[item.sessionId] = item
+            mergedById[item.sessionId] = item.copy(
+                yolo = existingYoloById[item.sessionId] ?: defaultYolo,
+            )
         }
         storedItems.forEach { stored ->
             val existing = mergedById[stored.sessionId]
@@ -279,10 +293,13 @@ class RealHermesClient(
                     provider = existing.provider ?: stored.provider,
                     lastPreview = existing.lastPreview.ifBlank { stored.lastPreview },
                     pinned = existing.pinned || stored.pinned,
+                    yolo = existing.yolo || (existingYoloById[stored.sessionId] ?: defaultYolo),
                     updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, stored.updatedAtEpochMs),
                 )
             } else {
-                stored
+                stored.copy(
+                    yolo = existingYoloById[stored.sessionId] ?: defaultYolo,
+                )
             }
         }
 
@@ -299,6 +316,7 @@ class RealHermesClient(
             if (!title.isNullOrBlank()) put("title", title)
         }
         val res = wsClient.callRpc("session.create", params) as JsonObject
+        updateApprovalModeFromSnapshot(res)
         val summary = parseSessionSnapshot(res, fallbackTitle = title ?: "New Session")
         subscribedSessions.add(summary.sessionId)
         _activeSessionId.value = summary.sessionId
@@ -323,6 +341,7 @@ class RealHermesClient(
             put("display_projection", true)
         }
         val res = wsClient.callRpc("session.resume", params) as JsonObject
+        updateApprovalModeFromSnapshot(res)
         val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
         val summary = parseSessionSnapshot(
             res = res,
@@ -534,6 +553,75 @@ class RealHermesClient(
         }
     }
 
+    override suspend fun refreshApprovalMode(): Result<ApprovalMode> = runCatching {
+        val res = wsClient.callRpc(
+            method = "config.get",
+            params = buildJsonObject {
+                put("key", "approvals.mode")
+                put("profile", currentProfile)
+            },
+        ) as? JsonObject ?: error("Invalid config.get response for approvals.mode")
+        val mode = ApprovalMode.fromWire(res.str("value"))
+            ?: error("Unknown approvals.mode value: ${res.str("value")}")
+        _approvalMode.value = mode
+        if (mode == ApprovalMode.OFF) {
+            _sessions.update { list -> list.map { it.copy(yolo = true) } }
+        }
+        mode
+    }
+
+    override suspend fun setApprovalMode(mode: ApprovalMode): Result<ApprovalMode> = runCatching {
+        val previous = _approvalMode.value
+        val res = wsClient.callRpc(
+            method = "config.set",
+            params = buildJsonObject {
+                put("key", "approvals.mode")
+                put("value", mode.wireValue)
+                put("profile", currentProfile)
+            },
+        ) as? JsonObject ?: error("Invalid config.set response for approvals.mode")
+        val applied = ApprovalMode.fromWire(res.str("value")) ?: mode
+        _approvalMode.value = applied
+        if (applied == ApprovalMode.OFF) {
+            _sessions.update { list -> list.map { it.copy(yolo = true) } }
+        } else if (previous == ApprovalMode.OFF) {
+            _sessions.update { list -> list.map { it.copy(yolo = false) } }
+        }
+        applied
+    }
+
+    override suspend fun setSessionYolo(sessionId: String, enabled: Boolean): Result<Boolean> = runCatching {
+        suspend fun sendYoloSet(): JsonObject {
+            return wsClient.callRpc(
+                method = "config.set",
+                params = buildJsonObject {
+                    put("key", "yolo")
+                    put("session_id", sessionId)
+                    put("value", if (enabled) "1" else "0")
+                    put("profile", currentProfile)
+                },
+            ) as? JsonObject ?: error("Invalid config.set response for yolo")
+        }
+
+        val res = try {
+            sendYoloSet()
+        } catch (rpcError: HermesRpcException) {
+            if (rpcError.code == 4001) {
+                val resumeErr = openSessionInternal(sessionId, persistSelection = false).exceptionOrNull()
+                if (resumeErr != null) throw resumeErr
+                sendYoloSet()
+            } else {
+                throw rpcError
+            }
+        }
+        val active = parseBooleanWord(res.str("value")) ?: enabled
+        val effective = active || _approvalMode.value == ApprovalMode.OFF
+        _sessions.update { list ->
+            list.map { if (it.sessionId == sessionId) it.copy(yolo = effective) else it }
+        }
+        active
+    }
+
     override suspend fun fetchSlashSuggestions(
         prefix: String,
         sessionId: String?,
@@ -566,6 +654,14 @@ class RealHermesClient(
         val splitIdx = trimmed.indexOfFirst { it.isWhitespace() }
         val name = if (splitIdx > 0) trimmed.substring(0, splitIdx) else trimmed
         val arg = if (splitIdx > 0) trimmed.substring(splitIdx).trim() else ""
+        val lowerName = name.lowercase()
+
+        if (lowerName == "/yolo") {
+            return@runCatching dispatchYoloSlashCommand(arg = arg, sessionId = sessionId)
+        }
+        if (lowerName == "/approvals") {
+            return@runCatching dispatchApprovalsSlashCommand(arg = arg)
+        }
 
         val res = wsClient.callRpc(
             method = "command.dispatch",
@@ -585,6 +681,63 @@ class RealHermesClient(
             name = res.str("name"),
             notice = res.str("notice"),
         )
+    }
+
+    private suspend fun dispatchYoloSlashCommand(
+        arg: String,
+        sessionId: String?,
+    ): SlashDispatchResult {
+        val tokens = arg.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val isGlobal = tokens.firstOrNull()?.equals("global", ignoreCase = true) == true
+        if (isGlobal) {
+            val word = tokens.getOrNull(1)
+            val enable = if (word == null) {
+                _approvalMode.value != ApprovalMode.OFF
+            } else {
+                parseBooleanWord(word)
+                    ?: error("Usage: /yolo [on|off] or /yolo global [on|off]")
+            }
+            val applied = setApprovalMode(if (enable) ApprovalMode.OFF else ApprovalMode.MANUAL).getOrThrow()
+            val notice = if (applied == ApprovalMode.OFF) {
+                "Global YOLO enabled (approvals.mode=off)"
+            } else {
+                "Global YOLO disabled (approvals.mode=${applied.wireValue})"
+            }
+            return SlashDispatchResult(type = "exec", output = notice, notice = notice, name = "/yolo")
+        }
+
+        val word = tokens.firstOrNull()
+        if (tokens.size > 1) {
+            error("Usage: /yolo [on|off] or /yolo global [on|off]")
+        }
+        val targetSid = sessionId ?: _activeSessionId.value ?: error("No active session selected")
+        val currentSessionYolo = _sessions.value.firstOrNull { it.sessionId == targetSid }?.yolo ?: false
+        val desired = if (word == null) {
+            !currentSessionYolo
+        } else {
+            parseBooleanWord(word) ?: error("Usage: /yolo [on|off] or /yolo global [on|off]")
+        }
+        val active = setSessionYolo(targetSid, desired).getOrThrow()
+        val notice = if (active) {
+            "Session YOLO enabled for $targetSid"
+        } else {
+            "Session YOLO disabled for $targetSid"
+        }
+        return SlashDispatchResult(type = "exec", output = notice, notice = notice, name = "/yolo")
+    }
+
+    private suspend fun dispatchApprovalsSlashCommand(arg: String): SlashDispatchResult {
+        val word = arg.trim().lowercase()
+        if (word.isEmpty()) {
+            val mode = refreshApprovalMode().getOrElse { _approvalMode.value }
+            val notice = "Approval mode: ${mode.wireValue} (manual | smart | off)"
+            return SlashDispatchResult(type = "exec", output = notice, notice = notice, name = "/approvals")
+        }
+        val targetMode = ApprovalMode.fromWire(word)
+            ?: error("Unknown approval mode: $word (pick manual, smart, or off)")
+        val applied = setApprovalMode(targetMode).getOrThrow()
+        val notice = "Approval mode set to ${applied.wireValue}"
+        return SlashDispatchResult(type = "exec", output = notice, notice = notice, name = "/approvals")
     }
 
     override suspend fun refreshInbox(): Result<List<InboxItem>> = runCatching {
@@ -1041,6 +1194,19 @@ class RealHermesClient(
                 )
             }
 
+            addCommand(
+                name = "/yolo",
+                description = "Toggle YOLO auto-approve for this session or globally",
+                category = "safety",
+                kind = "command",
+            )
+            addCommand(
+                name = "/approvals",
+                description = "Show or set global approval mode (manual | smart | off)",
+                category = "safety",
+                kind = "command",
+            )
+
             if (seen.isNotEmpty()) {
                 _slashCommands.value = seen.values.toList()
             }
@@ -1067,6 +1233,39 @@ class RealHermesClient(
                 if (!targetSid.isNullOrBlank() && !newTitle.isNullOrBlank()) {
                     _sessions.update { list ->
                         list.map { if (it.sessionId == targetSid) it.copy(title = newTitle) else it }
+                    }
+                }
+            }
+
+            "session.info" -> {
+                val infoApprovalMode = ApprovalMode.fromWire(event.payload.str("approval_mode"))
+                if (infoApprovalMode != null) {
+                    _approvalMode.value = infoApprovalMode
+                }
+                val targetSid = event.payload.str("session_id")
+                    ?: event.payload.str("stored_session_id")
+                    ?: sid
+                val infoYolo = event.payload.bool("yolo")
+                val infoTitle = event.payload.str("title")
+                val infoModel = event.payload.str("model")
+                val infoProvider = event.payload.str("provider")
+                val infoRunning = event.payload.bool("running")
+                if (!targetSid.isNullOrBlank()) {
+                    _sessions.update { list ->
+                        list.map { session ->
+                            if (session.sessionId == targetSid) {
+                                session.copy(
+                                    yolo = infoYolo
+                                        ?: if (infoApprovalMode == ApprovalMode.OFF) true else session.yolo,
+                                    title = infoTitle?.takeIf { it.isNotBlank() } ?: session.title,
+                                    model = infoModel?.takeIf { it.isNotBlank() } ?: session.model,
+                                    provider = infoProvider?.takeIf { it.isNotBlank() } ?: session.provider,
+                                    running = infoRunning ?: session.running,
+                                )
+                            } else {
+                                session
+                            }
+                        }
                     }
                 }
             }
@@ -1396,7 +1595,23 @@ class RealHermesClient(
             updatedAtEpochMs = maxOf(snapshotUpdatedAt, existing?.updatedAtEpochMs ?: 0L),
             lastPreview = preview,
             pinned = info?.bool("pinned") ?: res.bool("pinned") ?: existing?.pinned ?: false,
+            yolo = info?.bool("yolo")
+                ?: res.bool("yolo")
+                ?: existing?.yolo
+                ?: (_approvalMode.value == ApprovalMode.OFF),
         )
+    }
+
+    private fun updateApprovalModeFromSnapshot(res: JsonObject) {
+        val info = res["info"] as? JsonObject
+        val mode = ApprovalMode.fromWire(info?.str("approval_mode") ?: res.str("approval_mode")) ?: return
+        _approvalMode.value = mode
+    }
+
+    private fun parseBooleanWord(raw: String?): Boolean? = when (raw?.trim()?.lowercase()) {
+        "1", "true", "on", "yes", "enable", "enabled" -> true
+        "0", "false", "off", "no", "disable", "disabled" -> false
+        else -> null
     }
 
     private fun updateStreamWatermarkFromSnapshot(sessionId: String, res: JsonObject) {

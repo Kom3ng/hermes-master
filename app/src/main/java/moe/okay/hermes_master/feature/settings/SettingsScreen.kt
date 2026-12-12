@@ -87,7 +87,9 @@ import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
+import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.CodeFontPreset
+import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayAuthMode
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HermesUserPreferences
@@ -95,6 +97,7 @@ import moe.okay.hermes_master.core.model.NodeKind
 import moe.okay.hermes_master.core.storage.CustomFontImportFailure
 import moe.okay.hermes_master.core.storage.CustomFontImportResult
 import moe.okay.hermes_master.core.storage.CustomFontStorage
+import moe.okay.hermes_master.feature.chat.components.GlobalApprovalModeSelector
 import moe.okay.hermes_master.feature.chat.toBadgeDetail
 import moe.okay.hermes_master.feature.chat.toBadgeStatus
 import moe.okay.hermes_master.hermesViewModelFactory
@@ -126,6 +129,7 @@ fun SettingsRoute(
         onReportCustomFontError = settingsViewModel::reportCustomFontError,
         onClearCustomCodeFont = settingsViewModel::clearCustomCodeFont,
         onApplyProfile = settingsViewModel::updateActiveProfile,
+        onUpdateApprovalMode = settingsViewModel::updateApprovalMode,
         onOpenNewNodeEditor = settingsViewModel::openNewNodeEditor,
         onOpenEditNodeEditor = settingsViewModel::openEditNodeEditor,
         onCloseNodeEditor = settingsViewModel::closeNodeEditor,
@@ -176,6 +180,7 @@ fun SettingsScreen(
     onOpenGallery: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    onUpdateApprovalMode: (ApprovalMode, String) -> Unit = { _, _ -> },
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val prefs = uiState.preferences
@@ -403,6 +408,45 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                item("approvals_section") {
+                    val manualNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.MANUAL.wireValue)
+                    val smartNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.SMART.wireValue)
+                    val offNotice = stringResource(R.string.approval_policy_notice_mode_applied, ApprovalMode.OFF.wireValue)
+                    val isConnected = uiState.connectionState is ConnectionState.Ready
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalDivider()
+                        Text(
+                            text = stringResource(R.string.settings_approvals_section),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        if (!isConnected) {
+                            Text(
+                                text = stringResource(R.string.approval_policy_disconnected_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        GlobalApprovalModeSelector(
+                            selectedMode = uiState.approvalMode,
+                            enabled = isConnected && !uiState.isUpdatingApprovalMode,
+                            onSelectMode = { mode ->
+                                val notice = when (mode) {
+                                    ApprovalMode.MANUAL -> manualNotice
+                                    ApprovalMode.SMART -> smartNotice
+                                    ApprovalMode.OFF -> offNotice
+                                }
+                                onUpdateApprovalMode(mode, notice)
+                            },
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_approvals_session_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 
