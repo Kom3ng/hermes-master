@@ -139,6 +139,14 @@ class HermesWebSocketClient(
                         return@launch
                     }
 
+                    is UpgradePreparation.PolicyBlocked -> {
+                        _connectionState.value = ConnectionState.Disconnected(
+                            nodeId = node.id,
+                            reason = ticketResult.reason,
+                        )
+                        return@launch
+                    }
+
                     is UpgradePreparation.Error -> {
                         val delayMs = HermesReconnectPolicy.computeDelayMs(
                             attempt = attempt,
@@ -261,6 +269,7 @@ class HermesWebSocketClient(
         ) : UpgradePreparation
 
         data class Unauthorized(val reason: String) : UpgradePreparation
+        data class PolicyBlocked(val reason: String) : UpgradePreparation
         data class Error(val reason: String) : UpgradePreparation
     }
 
@@ -274,6 +283,14 @@ class HermesWebSocketClient(
         node: GatewayNodeConfig,
         secret: GatewayNodeSecret?,
     ): UpgradePreparation {
+        val resolvedTargetUrl = runCatching {
+            HermesUrlResolver.gatewayWebSocketUrl(node.baseUrl)
+        }.getOrElse { node.baseUrl }
+        val baseDecision = HermesCleartextPolicy.check(node = node, targetUrl = resolvedTargetUrl)
+        if (baseDecision is CleartextPolicyDecision.Blocked) {
+            return UpgradePreparation.PolicyBlocked(baseDecision.reason)
+        }
+
         val hasSecret = secret != null && (secret.bearerToken.isNotBlank() || secret.sessionToken.isNotBlank())
         if (node.authMode == GatewayAuthMode.WS_TICKET && hasSecret) {
             return when (val ticketRes = restClient.mintWsTicket(node, secret)) {

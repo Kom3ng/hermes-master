@@ -282,6 +282,7 @@
     <string name="settings_node_auth_session">Session Token</string>
     <string name="settings_node_auth_ticket">WS Ticket</string>
     <string name="settings_node_cleartext">允许局域网/本地明文连接 (ws:// / http://)</string>
+    <string name="settings_node_cleartext_hint">连接局域网 :9119 或 Tailscale IP 等 http:// / ws:// 网关时需开启；HTTPS 反代请保持关闭。</string>
     <string name="settings_node_bearer_label">Bearer Token（留空则保留已有加密凭据）</string>
     <string name="settings_node_session_label">Session Token（留空则保留已有加密凭据）</string>
     <string name="settings_node_clear_secret">清除已有 Tink 加密凭据</string>

@@ -56,6 +56,17 @@ class HostTerminalClient(
             attachTerminalId = attachTerminalId,
             profile = profile,
         )
+        val cleartextDecision = HermesCleartextPolicy.check(node = node, targetUrl = wsUrl)
+        if (cleartextDecision is CleartextPolicyDecision.Blocked) {
+            _output.tryEmit(
+                TerminalOutputChunk(
+                    text = "\n[Terminal blocked: ${cleartextDecision.reason}]\n",
+                    isError = true,
+                    receivedAtMs = nowMs(),
+                ),
+            )
+            return
+        }
         val request = Request.Builder()
             .url(wsUrl)
             .header("Sec-WebSocket-Protocol", "hermes-gateway-v1, hermes-gateway-ticket.$ticket")

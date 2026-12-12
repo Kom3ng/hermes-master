@@ -276,4 +276,37 @@ class RealHermesProtocolIntegrationTest {
         )
         assertEquals(HostTerminalTicketResult.Unsupported404, res)
     }
+
+    @Test
+    fun cleartextDisabledNodeIsBlockedBeforeDispatchingHttpOrWebSocketRequests(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val restClient = HermesRestClient(okHttp)
+        val wsClient = HermesWebSocketClient(
+            okHttpClient = okHttp,
+            restClient = restClient,
+            scope = clientScope,
+        )
+        val blockedNode = GatewayNodeConfig(
+            id = "blocked-cleartext",
+            name = "Strict HTTPS Node",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.HTTPS_PROXY,
+            authMode = GatewayAuthMode.NONE,
+            allowInsecureCleartext = false,
+        )
+
+        val healthRes = restClient.health(blockedNode)
+        assertTrue(healthRes is RestResult.Failure)
+        assertTrue((healthRes as RestResult.Failure).message.contains("Strict HTTPS Node"))
+
+        withTimeout(5_000L) {
+            wsClient.connect(node = blockedNode, secretProvider = { null })
+            val stopped = wsClient.connectionState.first { it is ConnectionState.Disconnected }
+                as ConnectionState.Disconnected
+            assertTrue(stopped.reason.orEmpty().contains("Strict HTTPS Node"))
+        }
+
+        assertEquals(0, server.requestCount)
+        wsClient.disconnect()
+    }
 }

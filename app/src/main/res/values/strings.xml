@@ -282,6 +282,7 @@
     <string name="settings_node_auth_session">Session Token</string>
     <string name="settings_node_auth_ticket">WS Ticket</string>
     <string name="settings_node_cleartext">Allow local/LAN cleartext (ws:// / http://)</string>
+    <string name="settings_node_cleartext_hint">Required for http:// / ws:// gateways (e.g. LAN :9119 or Tailscale IP); keep off for HTTPS proxies.</string>
     <string name="settings_node_bearer_label">Bearer token (leave blank to keep stored)</string>
     <string name="settings_node_session_label">Session token (leave blank to keep stored)</string>
     <string name="settings_node_clear_secret">Clear existing Tink-encrypted secret</string>

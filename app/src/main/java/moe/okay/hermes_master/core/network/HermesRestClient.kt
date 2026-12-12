@@ -554,6 +554,11 @@ class HermesRestClient(
             return@withContext RestResult.Failure(t.message ?: "Invalid URL")
         }
 
+        val cleartextDecision = HermesCleartextPolicy.check(node = node, targetUrl = url.toString())
+        if (cleartextDecision is CleartextPolicyDecision.Blocked) {
+            return@withContext RestResult.Failure(cleartextDecision.reason)
+        }
+
         val builder = Request.Builder().url(url)
         when (method.uppercase()) {
             "GET" -> builder.get()

@@ -1,20 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Release builds enforce system CAs and HTTPS/WSS by default. -->
-    <base-config cleartextTrafficPermitted="false">
+    <!--
+        Android <domain-config> does not support dynamic LAN or Tailscale CIDR ranges
+        (e.g. 192.168.0.0/16 or 100.64.0.0/10). Permit cleartext transport at the OS layer
+        and enforce per-node GatewayNodeConfig.allowInsecureCleartext strictly in
+        HermesCleartextPolicy before any OkHttp REST or WebSocket call is dispatched.
+    -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
 
-    <!-- Local loopback and Android emulator host loopback for local hermes serve testing. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
-
-    <!-- Debug builds allow cleartext LAN/Tailscale node debugging without weakening release TLS. -->
     <debug-overrides>
         <trust-anchors>
             <certificates src="system" />

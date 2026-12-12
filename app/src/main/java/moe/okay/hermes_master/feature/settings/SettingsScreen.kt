@@ -840,7 +840,14 @@ private fun GatewayNodeEditorSheet(
             ).forEach { (kind, labelRes) ->
                 FilterChip(
                     selected = selectedKind == kind,
-                    onClick = { selectedKind = kind },
+                    onClick = {
+                        selectedKind = kind
+                        when (kind) {
+                            NodeKind.LAN, NodeKind.LOCAL_LOOPBACK -> allowCleartext = true
+                            NodeKind.HTTPS_PROXY -> allowCleartext = false
+                            NodeKind.TAILSCALE, NodeKind.MOCK -> Unit
+                        }
+                    },
                     label = { Text(stringResource(labelRes)) },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 )
@@ -879,14 +886,23 @@ private fun GatewayNodeEditorSheet(
                     role = Role.Switch,
                     onValueChange = { allowCleartext = it },
                 ),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.settings_node_cleartext),
-                style = MaterialTheme.typography.bodyMedium,
+            Column(
                 modifier = Modifier.weight(1f),
-            )
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_node_cleartext),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(R.string.settings_node_cleartext_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Switch(
                 checked = allowCleartext,
                 onCheckedChange = null,
