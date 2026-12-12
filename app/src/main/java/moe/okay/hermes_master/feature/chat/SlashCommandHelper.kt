@@ -1,5 +1,6 @@
 package moe.okay.hermes_master.feature.chat
 
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.model.SlashCommandItem
 
 /**
@@ -21,12 +22,15 @@ object SlashCommandHelper {
     fun isSlashCommandSubmission(input: String): Boolean =
         submitCommandRegex.matches(input.trim())
 
-    fun shouldDispatchAsRpcSlash(input: String): Boolean {
+    fun shouldDispatchAsRpcSlash(
+        input: String,
+        allowDebugDangerPrompt: Boolean = BuildConfig.DEBUG,
+    ): Boolean {
         val trimmed = input.trim()
         if (!isSlashCommandSubmission(trimmed)) return false
         val commandName = trimmed.substringBefore(' ').lowercase()
-        // `/danger` routes via normal prompt path to demonstrate interactive approval cards.
-        return commandName != "/danger"
+        // `/danger` routes via normal prompt path in debug builds to demonstrate interactive approval cards.
+        return !(allowDebugDangerPrompt && commandName == "/danger")
     }
 
     fun filterSuggestions(

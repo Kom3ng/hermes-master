@@ -32,6 +32,7 @@ class AppContainer(
     val preferencesStore: HermesPreferencesStore = HermesPreferencesStore.create(
         context = applicationContext,
         scope = CoroutineScope(appScope.coroutineContext + Dispatchers.IO),
+        allowMockMode = BuildConfig.DEBUG,
     )
 
     val credentialVault: CredentialVault = TinkGatewayCredentialStore(
@@ -45,9 +46,11 @@ class AppContainer(
         appScope = appScope,
     )
 
-    val mockHermesClient: MockHermesClient = MockHermesClient(
-        scope = appScope,
-    )
+    val mockHermesClient: MockHermesClient? = if (BuildConfig.DEBUG) {
+        MockHermesClient(scope = appScope)
+    } else {
+        null
+    }
 
     val hermesRepository: HermesRepository = HermesRepository(
         preferencesStore = preferencesStore,

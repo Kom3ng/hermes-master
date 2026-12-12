@@ -6,6 +6,7 @@ import androidx.savedstate.serialization.SavedStateConfiguration
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.model.HermesRoute
 
@@ -102,7 +103,11 @@ object HermesBackStackController {
         }
     }
 
-    fun openGallery(backStack: MutableList<NavKey>) {
+    fun openGallery(
+        backStack: MutableList<NavKey>,
+        allowDebugFeatures: Boolean = BuildConfig.DEBUG,
+    ) {
+        if (!allowDebugFeatures) return
         if (backStack.lastOrNull() != HermesRoute.DesignSystemGallery) {
             backStack.add(HermesRoute.DesignSystemGallery)
         }

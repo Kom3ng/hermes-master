@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.window.core.layout.WindowSizeClass
 import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
@@ -239,7 +240,7 @@ fun TerminalScreen(
                             )
                         }
                     }
-                    if (uiState.isMockClient) {
+                    if (BuildConfig.DEBUG && uiState.isMockClient) {
                         FilterChip(
                             selected = uiState.simulatedRpcFallback,
                             onClick = { onToggleSimulatedFallback(!uiState.simulatedRpcFallback) },

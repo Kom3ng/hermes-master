@@ -73,6 +73,7 @@ import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalCard
@@ -160,6 +161,7 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val widthClass = adaptiveInfo.windowSizeClass
@@ -197,6 +199,7 @@ fun ChatScreen(
             onOpenSettings = onOpenSettings,
             onOpenDiagnostics = onOpenDiagnostics,
             onToggleMockMode = onToggleMockMode,
+            showDebugFeatures = showDebugFeatures,
             onReconnect = onReconnect,
             onToggleSlashPalette = onToggleSlashPalette,
             onDismissSlashPalette = onDismissSlashPalette,
@@ -289,6 +292,7 @@ fun ChatScreen(
                             onToggleMockMode = onToggleMockMode,
                             onApprovalDecision = onApprovalDecision,
                             onOpenDiagnostics = onOpenDiagnostics,
+                            showMockToggle = showDebugFeatures,
                         )
                     }
                 }
@@ -318,6 +322,7 @@ fun ChatScreen(
                             showNodeBottomSheet = false
                         },
                         onToggleMockMode = onToggleMockMode,
+                        showMockToggle = showDebugFeatures,
                     )
                     OutlinedDiagnosticsBar(
                         nodeName = uiState.activeNode?.name ?: "—",
@@ -393,6 +398,7 @@ private fun ChatDetailScaffold(
     onSteerTurn: (String) -> Unit,
     onStopStreaming: () -> Unit,
     onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
+    showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val listState = rememberLazyListState()
     val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
@@ -428,7 +434,9 @@ private fun ChatDetailScaffold(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = uiState.activeNode?.name ?: stringResource(R.string.chat_mock_toggle),
+                            text = uiState.activeNode?.name ?: stringResource(
+                                if (showDebugFeatures) R.string.chat_mock_toggle else R.string.chat_no_node_selected,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -675,8 +683,14 @@ private fun ChatDetailScaffold(
                                         body = conn.reason ?: stringResource(R.string.chat_disconnect_body),
                                         primaryActionLabel = stringResource(R.string.chat_reconnect_action),
                                         onPrimaryAction = onReconnect,
-                                        secondaryActionLabel = stringResource(R.string.empty_secondary_action),
-                                        onSecondaryAction = { onToggleMockMode(true) },
+                                        secondaryActionLabel = stringResource(
+                                            if (showDebugFeatures) R.string.empty_secondary_action else R.string.settings_title,
+                                        ),
+                                        onSecondaryAction = if (showDebugFeatures) {
+                                            { onToggleMockMode(true) }
+                                        } else {
+                                            onOpenSettings
+                                        },
                                     )
                                 }
                             } else {
@@ -699,11 +713,17 @@ private fun ChatDetailScaffold(
                                     val dangerPrompt = stringResource(R.string.chat_quick_prompt_danger)
                                     HermesEmptyStateView(
                                         title = stringResource(R.string.chat_empty_title),
-                                        body = stringResource(R.string.chat_empty_body),
+                                        body = stringResource(
+                                            if (showDebugFeatures) R.string.chat_empty_body else R.string.chat_empty_body_release,
+                                        ),
                                         primaryActionLabel = healthPrompt,
                                         onPrimaryAction = { onSendPrompt(healthPrompt) },
-                                        secondaryActionLabel = dangerPrompt,
-                                        onSecondaryAction = { onSendPrompt(dangerPrompt) },
+                                        secondaryActionLabel = if (showDebugFeatures) dangerPrompt else null,
+                                        onSecondaryAction = if (showDebugFeatures) {
+                                            { onSendPrompt(dangerPrompt) }
+                                        } else {
+                                            null
+                                        },
                                     )
                                     FlowRow(
                                         modifier = Modifier.padding(top = 16.dp),

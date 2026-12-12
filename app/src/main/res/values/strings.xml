@@ -113,6 +113,8 @@
     <string name="chat_sessions_title">Sessions</string>
     <string name="chat_empty_title">Start a Hermes conversation</string>
     <string name="chat_empty_body">Send a prompt, type / for gateway commands, or trigger a simulated dangerous command to preview M3 Expressive approvals.</string>
+    <string name="chat_empty_body_release">Send a prompt or type / to browse available gateway commands.</string>
+    <string name="chat_no_node_selected">No gateway node selected</string>
     <string name="chat_quick_prompt_health">Check gateway health</string>
     <string name="chat_quick_prompt_danger">sudo deploy release</string>
     <string name="chat_thinking_title">Reasoning trace</string>

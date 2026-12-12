@@ -45,6 +45,7 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.launch
 import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
@@ -157,28 +158,34 @@ fun HermesAppShell(
                     )
                 }
                 entry<HermesRoute.DesignSystemGallery> {
-                    val themeMode = when (prefs.themeMode) {
-                        HermesThemeMode.Light.name -> HermesThemeMode.Light
-                        HermesThemeMode.Dark.name -> HermesThemeMode.Dark
-                        else -> HermesThemeMode.System
+                    if (BuildConfig.DEBUG) {
+                        val themeMode = when (prefs.themeMode) {
+                            HermesThemeMode.Light.name -> HermesThemeMode.Light
+                            HermesThemeMode.Dark.name -> HermesThemeMode.Dark
+                            else -> HermesThemeMode.System
+                        }
+                        DesignSystemGalleryScreen(
+                            themeMode = themeMode,
+                            onThemeModeChange = { next ->
+                                scope.launch { container.preferencesStore.updateThemeMode(next.name) }
+                            },
+                            dynamicColor = prefs.dynamicColor,
+                            onDynamicColorChange = { next ->
+                                scope.launch { container.preferencesStore.updateDynamicColor(next) }
+                            },
+                            reducedMotion = prefs.reducedMotionOverride ?: false,
+                            onReducedMotionChange = { next ->
+                                scope.launch {
+                                    container.preferencesStore.updateReducedMotionOverride(if (next) true else null)
+                                }
+                            },
+                            onNavigateBack = { HermesBackStackController.popBack(backStack) },
+                        )
+                    } else {
+                        LaunchedEffect(Unit) {
+                            HermesBackStackController.popBack(backStack)
+                        }
                     }
-                    DesignSystemGalleryScreen(
-                        themeMode = themeMode,
-                        onThemeModeChange = { next ->
-                            scope.launch { container.preferencesStore.updateThemeMode(next.name) }
-                        },
-                        dynamicColor = prefs.dynamicColor,
-                        onDynamicColorChange = { next ->
-                            scope.launch { container.preferencesStore.updateDynamicColor(next) }
-                        },
-                        reducedMotion = prefs.reducedMotionOverride ?: false,
-                        onReducedMotionChange = { next ->
-                            scope.launch {
-                                container.preferencesStore.updateReducedMotionOverride(if (next) true else null)
-                            }
-                        },
-                        onNavigateBack = { HermesBackStackController.popBack(backStack) },
-                    )
                 }
             },
         )

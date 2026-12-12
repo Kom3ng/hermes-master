@@ -27,16 +27,19 @@ class HermesRepository(
     val preferencesStore: HermesPreferencesStore,
     val credentialVault: CredentialVault,
     val realClient: RealHermesClient,
-    val mockClient: MockHermesClient,
+    val mockClient: MockHermesClient? = null,
     private val appScope: CoroutineScope,
 ) {
+    val isMockModeEnabled: Boolean
+        get() = mockClient != null
+
     val preferences: StateFlow<HermesUserPreferences> = preferencesStore.preferences.stateIn(
         scope = appScope,
         started = SharingStarted.Eagerly,
-        initialValue = HermesUserPreferences(),
+        initialValue = HermesUserPreferences.defaultFor(allowMockMode = isMockModeEnabled),
     )
 
-    private val _activeClient = MutableStateFlow<HermesClient>(mockClient)
+    private val _activeClient = MutableStateFlow<HermesClient>(mockClient ?: realClient)
     val activeClient: StateFlow<HermesClient> = _activeClient.asStateFlow()
 
     val configuredSecretNodeIds: Flow<Set<String>> = credentialVault.observeConfiguredNodeIds()
@@ -44,7 +47,8 @@ class HermesRepository(
     init {
         appScope.launch {
             preferencesStore.preferences.collect { prefs ->
-                val shouldUseMock = prefs.useMockMode || prefs.activeNode?.kind == NodeKind.MOCK
+                val shouldUseMock = mockClient != null &&
+                    (prefs.useMockMode || prefs.activeNode?.kind == NodeKind.MOCK)
                 val target: HermesClient = if (shouldUseMock) mockClient else realClient
                 if (_activeClient.value !== target) {
                     _activeClient.value.disconnect()
@@ -59,8 +63,14 @@ class HermesRepository(
 
     suspend fun connectActiveNode() {
         val prefs = preferencesStore.preferences.first()
-        val node = prefs.activeNode ?: HermesUserPreferences.defaultGatewayNodes().first()
-        val useMock = prefs.useMockMode || node.kind == NodeKind.MOCK
+        val candidateNode = prefs.activeNode
+        val node = if (mockClient == null && candidateNode?.kind == NodeKind.MOCK) {
+            prefs.nodes.firstOrNull { it.kind != NodeKind.MOCK }
+                ?: HermesUserPreferences.defaultGatewayNodes(includeMock = false).first()
+        } else {
+            candidateNode ?: HermesUserPreferences.defaultGatewayNodes(includeMock = isMockModeEnabled).first()
+        }
+        val useMock = mockClient != null && (prefs.useMockMode || node.kind == NodeKind.MOCK)
         val client = if (useMock) mockClient else realClient
         if (_activeClient.value !== client) {
             _activeClient.value.disconnect()
@@ -72,15 +82,21 @@ class HermesRepository(
     suspend fun switchNode(nodeId: String) {
         val prefs = preferencesStore.preferences.first()
         val targetNode = prefs.nodes.firstOrNull { it.id == nodeId } ?: return
+        if (mockClient == null && targetNode.kind == NodeKind.MOCK) return
         preferencesStore.selectNode(nodeId)
-        preferencesStore.setMockMode(targetNode.kind == NodeKind.MOCK)
-        val client = if (targetNode.kind == NodeKind.MOCK) mockClient else realClient
+        val useMock = mockClient != null && targetNode.kind == NodeKind.MOCK
+        preferencesStore.setMockMode(useMock)
+        val client = if (useMock) mockClient else realClient
         _activeClient.value.disconnect()
         _activeClient.value = client
         client.connect(targetNode, prefs.activeProfile)
     }
 
     suspend fun setMockMode(enabled: Boolean) {
+        if (mockClient == null) {
+            preferencesStore.setMockMode(false)
+            return
+        }
         preferencesStore.setMockMode(enabled)
         connectActiveNode()
     }
@@ -93,7 +109,7 @@ class HermesRepository(
     }
 
     suspend fun deleteNode(nodeId: String) {
-        if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        if (mockClient != null && nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
         preferencesStore.deleteNode(nodeId)
         credentialVault.deleteSecret(nodeId)
         connectActiveNode()

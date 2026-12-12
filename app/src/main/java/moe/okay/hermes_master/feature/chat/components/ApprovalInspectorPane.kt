@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.designsystem.components.HermesDangerApprovalCard
@@ -49,6 +50,7 @@ fun ApprovalInspectorPane(
     onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    showMockToggle: Boolean = BuildConfig.DEBUG,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -146,6 +148,7 @@ fun ApprovalInspectorPane(
                 useMockMode = useMockMode,
                 onSelectNode = onSelectNode,
                 onToggleMockMode = onToggleMockMode,
+                showMockToggle = showMockToggle,
             )
         }
     }
@@ -159,6 +162,7 @@ fun NodeSwitcherSection(
     onSelectNode: (String) -> Unit,
     onToggleMockMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    showMockToggle: Boolean = BuildConfig.DEBUG,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -169,27 +173,29 @@ fun NodeSwitcherSection(
             style = MaterialTheme.typography.titleMedium,
         )
 
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        if (showMockToggle) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = stringResource(R.string.chat_mock_toggle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = useMockMode,
-                    onCheckedChange = onToggleMockMode,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_mock_toggle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = useMockMode,
+                        onCheckedChange = onToggleMockMode,
+                    )
+                }
             }
         }
 

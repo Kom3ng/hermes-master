@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
 import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
@@ -95,6 +96,7 @@ fun NodeDiagnosticsScreen(
     onSwitchToMock: () -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showMockFallback: Boolean = BuildConfig.DEBUG,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -239,11 +241,13 @@ fun NodeDiagnosticsScreen(
                         ) {
                             Text(stringResource(R.string.diagnostics_run))
                         }
-                        OutlinedButton(
-                            onClick = onSwitchToMock,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.diagnostics_switch_mock))
+                        if (showMockFallback) {
+                            OutlinedButton(
+                                onClick = onSwitchToMock,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.diagnostics_switch_mock))
+                            }
                         }
                     }
                 }

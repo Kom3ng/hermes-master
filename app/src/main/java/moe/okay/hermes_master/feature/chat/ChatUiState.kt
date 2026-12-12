@@ -1,5 +1,6 @@
 package moe.okay.hermes_master.feature.chat
 
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.designsystem.components.HermesConnectionStatus
 import moe.okay.hermes_master.core.model.ApprovalChoice
@@ -16,7 +17,7 @@ data class ChatUiState(
     val connectionState: ConnectionState = ConnectionState.Idle,
     val nodes: List<GatewayNodeConfig> = emptyList(),
     val activeNode: GatewayNodeConfig? = null,
-    val useMockMode: Boolean = true,
+    val useMockMode: Boolean = BuildConfig.DEBUG,
     val sessions: List<SessionSummary> = emptyList(),
     val activeSessionId: String? = null,
     val activeSession: SessionSummary? = null,

@@ -18,9 +18,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.model.CodeFontPreset
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HermesUserPreferences
+import moe.okay.hermes_master.core.model.NodeKind
 
 /**
  * Non-sensitive user preferences and gateway node metadata backed by Preferences DataStore.
@@ -28,6 +30,7 @@ import moe.okay.hermes_master.core.model.HermesUserPreferences
 class HermesPreferencesStore(
     private val dataStore: DataStore<Preferences>,
     private val json: Json = DefaultJson,
+    private val allowMockMode: Boolean = BuildConfig.DEBUG,
 ) {
     val preferences: Flow<HermesUserPreferences> = dataStore.data
         .catch { cause ->
@@ -97,7 +100,7 @@ class HermesPreferencesStore(
 
     suspend fun setMockMode(enabled: Boolean) {
         dataStore.edit { prefs ->
-            prefs[KEY_USE_MOCK_MODE] = enabled
+            prefs[KEY_USE_MOCK_MODE] = if (allowMockMode) enabled else false
         }
     }
 
@@ -115,6 +118,9 @@ class HermesPreferencesStore(
     }
 
     suspend fun upsertNode(node: GatewayNodeConfig, selectIfNew: Boolean = false) {
+        if (!allowMockMode && (node.kind == NodeKind.MOCK || node.id == HermesUserPreferences.DEFAULT_MOCK_NODE_ID)) {
+            return
+        }
         dataStore.edit { prefs ->
             val current = decodeNodes(prefs[KEY_NODES_JSON]).toMutableList()
             val index = current.indexOfFirst { it.id == node.id }
@@ -131,10 +137,10 @@ class HermesPreferencesStore(
     }
 
     suspend fun deleteNode(nodeId: String) {
-        if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        if (allowMockMode && nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
         dataStore.edit { prefs ->
             val current = decodeNodes(prefs[KEY_NODES_JSON]).filterNot { it.id == nodeId }
-            val safeNodes = current.ifEmpty { HermesUserPreferences.defaultGatewayNodes() }
+            val safeNodes = current.ifEmpty { HermesUserPreferences.defaultGatewayNodes(includeMock = allowMockMode) }
             prefs[KEY_NODES_JSON] = json.encodeToString(safeNodes)
             if (prefs[KEY_ACTIVE_NODE_ID] == nodeId) {
                 prefs[KEY_ACTIVE_NODE_ID] = safeNodes.first().id
@@ -161,7 +167,11 @@ class HermesPreferencesStore(
         val activeNodeId = prefs[KEY_ACTIVE_NODE_ID]
             ?.takeIf { id -> nodes.any { it.id == id } }
             ?: nodes.firstOrNull()?.id
-            ?: HermesUserPreferences.DEFAULT_MOCK_NODE_ID
+            ?: if (allowMockMode) {
+                HermesUserPreferences.DEFAULT_MOCK_NODE_ID
+            } else {
+                HermesUserPreferences.DEFAULT_LOCAL_NODE_ID
+            }
 
         val codeFontPreset = CodeFontPreset.entries
             .firstOrNull { it.name == prefs[KEY_CODE_FONT_PRESET] }
@@ -182,7 +192,7 @@ class HermesPreferencesStore(
             customCodeFontPath = customCodeFontPath,
             customCodeFontName = customCodeFontName,
             codeFontSizeSp = codeFontSizeSp,
-            useMockMode = prefs[KEY_USE_MOCK_MODE] ?: true,
+            useMockMode = if (allowMockMode) (prefs[KEY_USE_MOCK_MODE] ?: true) else false,
             activeNodeId = activeNodeId,
             activeProfile = prefs[KEY_ACTIVE_PROFILE] ?: "default",
             nodes = nodes,
@@ -190,12 +200,21 @@ class HermesPreferencesStore(
     }
 
     private fun decodeNodes(rawJson: String?): List<GatewayNodeConfig> {
-        if (rawJson.isNullOrBlank()) return HermesUserPreferences.defaultGatewayNodes()
+        if (rawJson.isNullOrBlank()) {
+            return HermesUserPreferences.defaultGatewayNodes(includeMock = allowMockMode)
+        }
         return runCatching {
-            json.decodeFromString<List<GatewayNodeConfig>>(rawJson)
-                .ifEmpty { HermesUserPreferences.defaultGatewayNodes() }
+            val decoded = json.decodeFromString<List<GatewayNodeConfig>>(rawJson)
+            val filtered = if (allowMockMode) {
+                decoded
+            } else {
+                decoded.filterNot {
+                    it.kind == NodeKind.MOCK || it.id == HermesUserPreferences.DEFAULT_MOCK_NODE_ID
+                }
+            }
+            filtered.ifEmpty { HermesUserPreferences.defaultGatewayNodes(includeMock = allowMockMode) }
         }.getOrElse {
-            HermesUserPreferences.defaultGatewayNodes()
+            HermesUserPreferences.defaultGatewayNodes(includeMock = allowMockMode)
         }
     }
 
@@ -219,13 +238,17 @@ class HermesPreferencesStore(
             encodeDefaults = true
         }
 
-        fun create(context: Context, scope: CoroutineScope): HermesPreferencesStore {
+        fun create(
+            context: Context,
+            scope: CoroutineScope,
+            allowMockMode: Boolean = BuildConfig.DEBUG,
+        ): HermesPreferencesStore {
             val dataStore = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
                 scope = scope,
                 produceFile = { context.preferencesDataStoreFile(PREFERENCES_FILE) },
             )
-            return HermesPreferencesStore(dataStore = dataStore)
+            return HermesPreferencesStore(dataStore = dataStore, allowMockMode = allowMockMode)
         }
     }
 }

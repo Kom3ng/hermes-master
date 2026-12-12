@@ -113,6 +113,8 @@
     <string name="chat_sessions_title">会话列表</string>
     <string name="chat_empty_title">开启 Hermes 对话</string>
     <string name="chat_empty_body">输入指令开始交互、输入 / 唤起网关斜杠命令，或触发模拟危险命令以预览 M3 Expressive 安全审批流。</string>
+    <string name="chat_empty_body_release">输入指令开始交互，或输入 / 浏览当前网关支持的斜杠命令。</string>
+    <string name="chat_no_node_selected">未选择网关节点</string>
     <string name="chat_quick_prompt_health">检查网关健康状态</string>
     <string name="chat_quick_prompt_danger">sudo deploy release</string>
     <string name="chat_thinking_title">推理轨迹</string>

@@ -1,6 +1,7 @@
 package moe.okay.hermes_master.core.model
 
 import kotlinx.serialization.Serializable
+import moe.okay.hermes_master.BuildConfig
 
 @Serializable
 enum class GatewayAuthMode {
@@ -67,10 +68,10 @@ data class HermesUserPreferences(
     val customCodeFontPath: String? = null,
     val customCodeFontName: String? = null,
     val codeFontSizeSp: Int = DEFAULT_CODE_FONT_SIZE_SP,
-    val useMockMode: Boolean = true,
-    val activeNodeId: String = DEFAULT_MOCK_NODE_ID,
+    val useMockMode: Boolean = BuildConfig.DEBUG,
+    val activeNodeId: String = if (BuildConfig.DEBUG) DEFAULT_MOCK_NODE_ID else DEFAULT_LOCAL_NODE_ID,
     val activeProfile: String = "default",
-    val nodes: List<GatewayNodeConfig> = defaultGatewayNodes(),
+    val nodes: List<GatewayNodeConfig> = defaultGatewayNodes(includeMock = BuildConfig.DEBUG),
 ) {
     val activeNode: GatewayNodeConfig?
         get() = nodes.firstOrNull { it.id == activeNodeId } ?: nodes.firstOrNull()
@@ -82,26 +83,39 @@ data class HermesUserPreferences(
         const val MIN_CODE_FONT_SIZE_SP = 11
         const val MAX_CODE_FONT_SIZE_SP = 18
 
-        fun defaultGatewayNodes(): List<GatewayNodeConfig> = listOf(
-            GatewayNodeConfig(
-                id = DEFAULT_MOCK_NODE_ID,
-                name = "Offline Demo Sandbox",
-                baseUrl = "https://mock.hermes.local",
-                kind = NodeKind.MOCK,
-                authMode = GatewayAuthMode.NONE,
-                defaultProfile = "default",
-                allowInsecureCleartext = false,
-            ),
-            GatewayNodeConfig(
-                id = DEFAULT_LOCAL_NODE_ID,
-                name = "Local Gateway (127.0.0.1:9119)",
-                baseUrl = "http://127.0.0.1:9119",
-                kind = NodeKind.LOCAL_LOOPBACK,
-                authMode = GatewayAuthMode.WS_TICKET,
-                defaultProfile = "default",
-                allowInsecureCleartext = true,
-            ),
-        )
+        fun defaultFor(allowMockMode: Boolean = BuildConfig.DEBUG): HermesUserPreferences =
+            HermesUserPreferences(
+                useMockMode = allowMockMode,
+                activeNodeId = if (allowMockMode) DEFAULT_MOCK_NODE_ID else DEFAULT_LOCAL_NODE_ID,
+                nodes = defaultGatewayNodes(includeMock = allowMockMode),
+            )
+
+        fun defaultGatewayNodes(includeMock: Boolean = BuildConfig.DEBUG): List<GatewayNodeConfig> = buildList {
+            if (includeMock) {
+                add(
+                    GatewayNodeConfig(
+                        id = DEFAULT_MOCK_NODE_ID,
+                        name = "Offline Demo Sandbox",
+                        baseUrl = "https://mock.hermes.local",
+                        kind = NodeKind.MOCK,
+                        authMode = GatewayAuthMode.NONE,
+                        defaultProfile = "default",
+                        allowInsecureCleartext = false,
+                    ),
+                )
+            }
+            add(
+                GatewayNodeConfig(
+                    id = DEFAULT_LOCAL_NODE_ID,
+                    name = "Local Gateway (127.0.0.1:9119)",
+                    baseUrl = "http://127.0.0.1:9119",
+                    kind = NodeKind.LOCAL_LOOPBACK,
+                    authMode = GatewayAuthMode.WS_TICKET,
+                    defaultProfile = "default",
+                    allowInsecureCleartext = true,
+                ),
+            )
+        }
     }
 }
 

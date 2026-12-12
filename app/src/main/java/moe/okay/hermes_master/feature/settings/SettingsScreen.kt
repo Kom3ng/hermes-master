@@ -80,6 +80,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import moe.okay.hermes_master.AppContainer
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
@@ -174,6 +175,7 @@ fun SettingsScreen(
     onOpenGallery: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
+    showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val prefs = uiState.preferences
     val context = LocalContext.current
@@ -308,34 +310,36 @@ fun SettingsScreen(
                     }
                 }
 
-                item("mock_mode_switch") {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 52.dp)
-                                .toggleable(
-                                    value = prefs.useMockMode,
-                                    role = Role.Switch,
-                                    onValueChange = onToggleMockMode,
-                                )
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                if (showDebugFeatures) {
+                    item("mock_mode_switch") {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = stringResource(R.string.chat_mock_toggle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = prefs.useMockMode,
-                                onCheckedChange = null,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 52.dp)
+                                    .toggleable(
+                                        value = prefs.useMockMode,
+                                        role = Role.Switch,
+                                        onValueChange = onToggleMockMode,
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_mock_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = prefs.useMockMode,
+                                    onCheckedChange = null,
+                                )
+                            }
                         }
                     }
                 }
@@ -500,7 +504,13 @@ fun SettingsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HorizontalDivider()
                         Text(
-                            text = stringResource(R.string.settings_tools_section),
+                            text = stringResource(
+                                if (showDebugFeatures) {
+                                    R.string.settings_tools_section
+                                } else {
+                                    R.string.diagnostics_title
+                                },
+                            ),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.semantics { heading() },
                         )
@@ -516,17 +526,19 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(start = 8.dp),
                             )
                         }
-                        OutlinedButton(
-                            onClick = onOpenGallery,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Icon(imageVector = HermesIcons.Palette, contentDescription = null)
-                            Text(
-                                text = stringResource(R.string.settings_open_gallery),
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
+                        if (showDebugFeatures) {
+                            OutlinedButton(
+                                onClick = onOpenGallery,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Icon(imageVector = HermesIcons.Palette, contentDescription = null)
+                                Text(
+                                    text = stringResource(R.string.settings_open_gallery),
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
                     }
                 }

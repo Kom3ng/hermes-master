@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.HostTerminalMeta
 import moe.okay.hermes_master.core.model.TerminalProcessEntry
@@ -21,7 +22,11 @@ import moe.okay.hermes_master.data.hermes.MockHermesClient
 
 data class TerminalUiState(
     val connectionState: ConnectionState = ConnectionState.Idle,
-    val mode: TerminalTransportMode = TerminalTransportMode.MOCK_PTY,
+    val mode: TerminalTransportMode = if (BuildConfig.DEBUG) {
+        TerminalTransportMode.MOCK_PTY
+    } else {
+        TerminalTransportMode.HOST_PTY
+    },
     val rawOutput: String = "",
     val visibleOutput: String = "",
     val meta: HostTerminalMeta? = null,
@@ -56,7 +61,7 @@ class TerminalViewModel(
     private val outputFlow = repository.activeClient.flatMapLatest { it.terminalOutput }
     private val metaFlow = repository.activeClient.flatMapLatest { it.terminalMeta }
     private val processesFlow = repository.activeClient.flatMapLatest { it.terminalProcesses }
-    private val isMockFlow = repository.activeClient.map { it is MockHermesClient }
+    private val isMockFlow = repository.activeClient.map { BuildConfig.DEBUG && it is MockHermesClient }
 
     private val transportSnapshotFlow = combine(
         clientConnectionFlow,
@@ -175,6 +180,7 @@ class TerminalViewModel(
     }
 
     fun toggleSimulatedFallback(enabled: Boolean) {
+        if (!BuildConfig.DEBUG) return
         val client = repository.activeClient.value
         if (client is MockHermesClient) {
             client.setSimulatedFallbackMode(enabled)
