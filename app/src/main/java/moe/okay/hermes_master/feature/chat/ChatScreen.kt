@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -59,9 +61,11 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -490,12 +494,45 @@ private fun ChatDetailScaffold(
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val listState = rememberLazyListState()
-    val lastContentLen = uiState.messages.lastOrNull()?.content?.length ?: 0
     val showInlineStatusInTitle = showDrawerMenu || LocalDensity.current.fontScale >= 1.35f
+    val isNearBottom by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            if (totalItems <= 1 || !listState.canScrollForward) {
+                true
+            } else {
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+                lastVisible.index >= totalItems - 1 ||
+                    (
+                        lastVisible.index == totalItems - 2 &&
+                            (lastVisible.offset + lastVisible.size) - layoutInfo.viewportEndOffset <= 240
+                        )
+            }
+        }
+    }
 
-    LaunchedEffect(uiState.messages.size, lastContentLen, uiState.sessionPendingApprovals.size) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+    val lastMsg = uiState.messages.lastOrNull()
+    val lastTool = lastMsg?.toolCalls?.lastOrNull()
+    val isNewUserMessage = lastMsg?.role == ChatRole.USER
+
+    LaunchedEffect(uiState.activeSessionId, uiState.messages.isNotEmpty()) {
+        if (!uiState.activeSessionId.isNullOrBlank() && uiState.messages.isNotEmpty()) {
+            listState.scrollToItem(uiState.messages.size)
+        }
+    }
+
+    LaunchedEffect(
+        uiState.messages.size,
+        lastMsg?.id,
+        lastMsg?.content?.length ?: 0,
+        lastMsg?.reasoningText?.length ?: 0,
+        lastMsg?.toolCalls?.size ?: 0,
+        lastTool?.outputText?.length ?: 0,
+        uiState.sessionPendingApprovals.size,
+    ) {
+        if (uiState.messages.isNotEmpty() && (isNewUserMessage || (isNearBottom && !listState.isScrollInProgress))) {
+            listState.scrollToItem(uiState.messages.size)
         }
     }
 
@@ -639,7 +676,7 @@ private fun ChatDetailScaffold(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 340.dp)
+                                .heightIn(max = 420.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -764,8 +801,9 @@ private fun ChatDetailScaffold(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (val conn = uiState.connectionState) {
-                        is ConnectionState.AuthRequired -> {
+                    val conn = uiState.connectionState
+                    when {
+                        conn is ConnectionState.AuthRequired -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -784,117 +822,104 @@ private fun ChatDetailScaffold(
                                 )
                             }
                         }
-                        is ConnectionState.Connecting,
-                        is ConnectionState.Handshaking,
-                        -> {
-                            if (uiState.messages.isEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(24.dp),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    HermesLoadingMorph(
-                                        contentDescription = stringResource(R.string.loading_morph_a11y),
-                                        size = 64.dp,
-                                        contained = true,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.chat_connecting_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.padding(top = 16.dp),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.chat_connecting_detail),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                }
-                            } else {
-                                ChatMessagesList(
-                                    messages = uiState.messages,
-                                    listState = listState,
+
+                        uiState.messages.isNotEmpty() -> {
+                            ChatMessagesList(
+                                messages = uiState.messages,
+                                listState = listState,
+                            )
+                        }
+
+                        conn is ConnectionState.Connecting || conn is ConnectionState.Handshaking -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                HermesLoadingMorph(
+                                    contentDescription = stringResource(R.string.loading_morph_a11y),
+                                    size = 64.dp,
+                                    contained = true,
+                                )
+                                Text(
+                                    text = stringResource(R.string.chat_connecting_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(top = 16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.chat_connecting_detail),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
                         }
-                        is ConnectionState.Disconnected -> {
-                            if (uiState.messages.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(20.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    HermesEmptyStateView(
-                                        title = stringResource(R.string.chat_disconnect_title),
-                                        body = conn.reason ?: stringResource(R.string.chat_disconnect_body),
-                                        primaryActionLabel = stringResource(R.string.chat_reconnect_action),
-                                        onPrimaryAction = onReconnect,
-                                        secondaryActionLabel = stringResource(
-                                            if (showDebugFeatures) R.string.empty_secondary_action else R.string.settings_title,
-                                        ),
-                                        onSecondaryAction = if (showDebugFeatures) {
-                                            { onToggleMockMode(true) }
-                                        } else {
-                                            onOpenSettings
-                                        },
-                                    )
-                                }
-                            } else {
-                                ChatMessagesList(
-                                    messages = uiState.messages,
-                                    listState = listState,
+
+                        conn is ConnectionState.Disconnected -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                HermesEmptyStateView(
+                                    title = stringResource(R.string.chat_disconnect_title),
+                                    body = conn.reason ?: stringResource(R.string.chat_disconnect_body),
+                                    primaryActionLabel = stringResource(R.string.chat_reconnect_action),
+                                    onPrimaryAction = onReconnect,
+                                    secondaryActionLabel = stringResource(
+                                        if (showDebugFeatures) R.string.empty_secondary_action else R.string.settings_title,
+                                    ),
+                                    onSecondaryAction = if (showDebugFeatures) {
+                                        { onToggleMockMode(true) }
+                                    } else {
+                                        onOpenSettings
+                                    },
                                 )
                             }
                         }
+
                         else -> {
-                            if (uiState.messages.isEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(20.dp),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    val healthPrompt = stringResource(R.string.chat_quick_prompt_health)
-                                    val dangerPrompt = stringResource(R.string.chat_quick_prompt_danger)
-                                    HermesEmptyStateView(
-                                        title = stringResource(R.string.chat_empty_title),
-                                        body = stringResource(
-                                            if (showDebugFeatures) R.string.chat_empty_body else R.string.chat_empty_body_release,
-                                        ),
-                                        primaryActionLabel = healthPrompt,
-                                        onPrimaryAction = { onSendPrompt(healthPrompt) },
-                                        secondaryActionLabel = if (showDebugFeatures) dangerPrompt else null,
-                                        onSecondaryAction = if (showDebugFeatures) {
-                                            { onSendPrompt(dangerPrompt) }
-                                        } else {
-                                            null
-                                        },
-                                    )
-                                    FlowRow(
-                                        modifier = Modifier.padding(top = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        itemVerticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        AssistChip(
-                                            onClick = { onSendPrompt("/status") },
-                                            label = { Text("/status") },
-                                        )
-                                        AssistChip(
-                                            onClick = { onSendPrompt("/help") },
-                                            label = { Text("/help") },
-                                        )
-                                    }
-                                }
-                            } else {
-                                ChatMessagesList(
-                                    messages = uiState.messages,
-                                    listState = listState,
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val healthPrompt = stringResource(R.string.chat_quick_prompt_health)
+                                val dangerPrompt = stringResource(R.string.chat_quick_prompt_danger)
+                                HermesEmptyStateView(
+                                    title = stringResource(R.string.chat_empty_title),
+                                    body = stringResource(
+                                        if (showDebugFeatures) R.string.chat_empty_body else R.string.chat_empty_body_release,
+                                    ),
+                                    primaryActionLabel = healthPrompt,
+                                    onPrimaryAction = { onSendPrompt(healthPrompt) },
+                                    secondaryActionLabel = if (showDebugFeatures) dangerPrompt else null,
+                                    onSecondaryAction = if (showDebugFeatures) {
+                                        { onSendPrompt(dangerPrompt) }
+                                    } else {
+                                        null
+                                    },
                                 )
+                                FlowRow(
+                                    modifier = Modifier.padding(top = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AssistChip(
+                                        onClick = { onSendPrompt("/status") },
+                                        label = { Text("/status") },
+                                    )
+                                    AssistChip(
+                                        onClick = { onSendPrompt("/help") },
+                                        label = { Text("/help") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -974,6 +999,9 @@ private fun ChatMessagesList(
     ) {
         items(messages, key = { it.id }) { msg ->
             ChatMessageBubble(message = msg)
+        }
+        item(key = "__chat_bottom_anchor__") {
+            Spacer(modifier = Modifier.height(1.dp))
         }
     }
 }

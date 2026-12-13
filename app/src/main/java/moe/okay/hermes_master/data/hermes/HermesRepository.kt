@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.GatewayNodeSecret
 import moe.okay.hermes_master.core.model.HermesUserPreferences
@@ -42,6 +43,12 @@ class HermesRepository(
     private val _activeClient = MutableStateFlow<HermesClient>(mockClient ?: realClient)
     val activeClient: StateFlow<HermesClient> = _activeClient.asStateFlow()
 
+    @Volatile
+    private var lastConnectedNodeId: String? = null
+
+    @Volatile
+    private var lastConnectedProfile: String? = null
+
     val configuredSecretNodeIds: Flow<Set<String>> = credentialVault.observeConfiguredNodeIds()
 
     init {
@@ -52,6 +59,8 @@ class HermesRepository(
                 val target: HermesClient = if (shouldUseMock) mockClient else realClient
                 if (_activeClient.value !== target) {
                     _activeClient.value.disconnect()
+                    lastConnectedNodeId = null
+                    lastConnectedProfile = null
                     _activeClient.value = target
                 }
             }
@@ -61,8 +70,32 @@ class HermesRepository(
     fun <T> observeFromActiveClient(selector: (HermesClient) -> StateFlow<T>): Flow<T> =
         activeClient.flatMapLatest { selector(it) }
 
+    suspend fun ensureConnectedActiveNode() {
+        val prefs = preferencesStore.preferences.first()
+        val (node, client) = resolveNodeAndClient(prefs)
+        val currentState = _activeClient.value.connectionState.value
+        val alreadyConnected = _activeClient.value === client &&
+            lastConnectedNodeId == node.id &&
+            lastConnectedProfile == prefs.activeProfile &&
+            currentState !is ConnectionState.Idle &&
+            currentState !is ConnectionState.Disconnected
+        if (alreadyConnected) return
+        connectActiveNode()
+    }
+
     suspend fun connectActiveNode() {
         val prefs = preferencesStore.preferences.first()
+        val (node, client) = resolveNodeAndClient(prefs)
+        if (_activeClient.value !== client) {
+            _activeClient.value.disconnect()
+            _activeClient.value = client
+        }
+        lastConnectedNodeId = node.id
+        lastConnectedProfile = prefs.activeProfile
+        client.connect(node = node, profile = prefs.activeProfile)
+    }
+
+    private fun resolveNodeAndClient(prefs: HermesUserPreferences): Pair<GatewayNodeConfig, HermesClient> {
         val candidateNode = prefs.activeNode
         val node = if (mockClient == null && candidateNode?.kind == NodeKind.MOCK) {
             prefs.nodes.firstOrNull { it.kind != NodeKind.MOCK }
@@ -72,11 +105,7 @@ class HermesRepository(
         }
         val useMock = mockClient != null && (prefs.useMockMode || node.kind == NodeKind.MOCK)
         val client = if (useMock) mockClient else realClient
-        if (_activeClient.value !== client) {
-            _activeClient.value.disconnect()
-            _activeClient.value = client
-        }
-        client.connect(node = node, profile = prefs.activeProfile)
+        return node to client
     }
 
     suspend fun switchNode(nodeId: String) {
@@ -89,6 +118,8 @@ class HermesRepository(
         val client = if (useMock) mockClient else realClient
         _activeClient.value.disconnect()
         _activeClient.value = client
+        lastConnectedNodeId = targetNode.id
+        lastConnectedProfile = prefs.activeProfile
         client.connect(targetNode, prefs.activeProfile)
     }
 

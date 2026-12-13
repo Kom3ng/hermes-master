@@ -131,9 +131,26 @@ class HermesApprovalStateMachine(
             }
 
             "request.cancel", "approval.cancelled" -> {
-                val promptId = payload.str("prompt_id")
-                val requestId = payload.str("request_id") ?: payload.str("id")
-                markStatus(promptId = promptId, requestId = requestId, newStatus = ApprovalStatus.CANCELLED)
+                val collectedIds = LinkedHashSet<String>()
+                (payload["request_ids"] as? JsonArray)?.forEach { elem ->
+                    (elem as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { collectedIds.add(it) }
+                }
+                payload.str("prompt_id")?.takeIf { it.isNotBlank() }?.let { collectedIds.add(it) }
+                payload.str("request_id")?.takeIf { it.isNotBlank() }?.let { collectedIds.add(it) }
+                payload.str("id")?.takeIf { it.isNotBlank() }?.let { collectedIds.add(it) }
+
+                if (collectedIds.isNotEmpty()) {
+                    collectedIds.forEach { id ->
+                        markStatus(promptId = id, requestId = id, newStatus = ApprovalStatus.CANCELLED)
+                    }
+                } else if ((payload.long("cancelled_count") ?: 0L) > 0L) {
+                    val targetSid = event.sessionId
+                        ?: payload.str("session_id")
+                        ?: payload.str("stored_session_id")
+                    if (!targetSid.isNullOrBlank()) {
+                        cancelSessionNonSandboxApprovals(targetSid)
+                    }
+                }
                 null
             }
 
@@ -141,7 +158,11 @@ class HermesApprovalStateMachine(
         }
     }
 
-    fun restoreOpenRequests(sessionIdFallback: String? = null, openRequests: JsonArray?): List<PendingApproval> {
+    fun restoreOpenRequests(
+        sessionIdFallback: String? = null,
+        openRequests: JsonArray?,
+        executionGenerationFallback: Long? = null,
+    ): List<PendingApproval> {
         if (openRequests == null) return emptyList()
         val restored = mutableListOf<PendingApproval>()
         openRequests.forEach { element ->
@@ -155,7 +176,9 @@ class HermesApprovalStateMachine(
             val promptId = body.str("prompt_id") ?: obj.str("prompt_id")
             val requestId = body.str("request_id") ?: obj.str("request_id")
             val rpcId = obj.str("id") ?: body.str("id")
-            val gen = body.long("execution_generation") ?: obj.long("execution_generation")
+            val gen = body.long("execution_generation")
+                ?: obj.long("execution_generation")
+                ?: executionGenerationFallback
             val created = nowMs()
             val choices = parseChoices(body["choices"] as? JsonArray)
 
@@ -220,13 +243,13 @@ class HermesApprovalStateMachine(
             val found = _approvals.value.firstOrNull { it.key == approvalKey } ?: return null
             if (found.status != ApprovalStatus.PENDING) return null
             _approvals.update { list ->
+                val nextStatus = if (found.path == ApprovalPath.PATH_A_SERVER_REQUEST) {
+                    ApprovalStatus.RESOLVED
+                } else {
+                    ApprovalStatus.SUBMITTED
+                }
                 list.map {
-                    if (it.key == approvalKey) {
-                        val nextStatus = if (found.path == ApprovalPath.PATH_A_SERVER_REQUEST) {
-                            ApprovalStatus.RESOLVED
-                        } else {
-                            ApprovalStatus.SUBMITTED
-                        }
+                    if (matchesSameApproval(it, found)) {
                         it.copy(status = nextStatus)
                     } else {
                         it
@@ -282,7 +305,8 @@ class HermesApprovalStateMachine(
     fun markResolvedByKey(approvalKey: String) {
         synchronized(lock) {
             _approvals.update { list ->
-                list.map { if (it.key == approvalKey) it.copy(status = ApprovalStatus.RESOLVED) else it }
+                val found = list.firstOrNull { it.key == approvalKey } ?: return@update list
+                list.map { if (matchesSameApproval(it, found)) it.copy(status = ApprovalStatus.RESOLVED) else it }
             }
         }
     }
@@ -290,7 +314,8 @@ class HermesApprovalStateMachine(
     fun markCancelledByKey(approvalKey: String) {
         synchronized(lock) {
             _approvals.update { list ->
-                list.map { if (it.key == approvalKey) it.copy(status = ApprovalStatus.CANCELLED) else it }
+                val found = list.firstOrNull { it.key == approvalKey } ?: return@update list
+                list.map { if (matchesSameApproval(it, found)) it.copy(status = ApprovalStatus.CANCELLED) else it }
             }
         }
     }
@@ -299,11 +324,35 @@ class HermesApprovalStateMachine(
         synchronized(lock) {
             _approvals.update { list ->
                 list.map { item ->
-                    if (item.sessionId == sessionId &&
-                        item.status == ApprovalStatus.PENDING &&
-                        item.key !in activeKeys
-                    ) {
-                        item.copy(status = ApprovalStatus.CANCELLED)
+                    if (item.sessionId == sessionId && item.key !in activeKeys) {
+                        when (item.status) {
+                            ApprovalStatus.PENDING -> item.copy(status = ApprovalStatus.CANCELLED)
+                            ApprovalStatus.SUBMITTED -> item.copy(status = ApprovalStatus.RESOLVED)
+                            else -> item
+                        }
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    fun reconcileCompletedTurnApprovals(sessionId: String, executionGeneration: Long? = null) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { item ->
+                    val sameSession = item.sessionId == sessionId
+                    val isSandbox = item.kind in SANDBOX_APPROVAL_KINDS
+                    val matchesGen = executionGeneration == null ||
+                        item.executionGeneration == null ||
+                        item.executionGeneration <= executionGeneration
+                    if (sameSession && !isSandbox && matchesGen) {
+                        when (item.status) {
+                            ApprovalStatus.SUBMITTED -> item.copy(status = ApprovalStatus.RESOLVED)
+                            ApprovalStatus.PENDING -> item.copy(status = ApprovalStatus.CANCELLED)
+                            else -> item
+                        }
                     } else {
                         item
                     }
@@ -346,15 +395,53 @@ class HermesApprovalStateMachine(
     private fun upsertApproval(item: PendingApproval) {
         synchronized(lock) {
             _approvals.update { list ->
-                val idx = list.indexOfFirst { it.key == item.key }
+                val idx = list.indexOfFirst { matchesSameApproval(it, item) }
                 if (idx >= 0) {
-                    list.toMutableList().apply { set(idx, item) }
+                    val existing = list[idx]
+                    if (existing.status != ApprovalStatus.PENDING) {
+                        list
+                    } else {
+                        val merged = if (
+                            existing.path == ApprovalPath.PATH_A_SERVER_REQUEST &&
+                            item.path == ApprovalPath.PATH_A_SERVER_REQUEST &&
+                            !existing.serverRpcId.isNullOrBlank() &&
+                            item.serverRpcId.isNullOrBlank()
+                        ) {
+                            item.copy(serverRpcId = existing.serverRpcId)
+                        } else {
+                            item
+                        }
+                        list.toMutableList().apply { set(idx, merged) }
+                    }
                 } else {
                     list + item
                 }
             }
         }
     }
+
+    private fun cancelSessionNonSandboxApprovals(sessionId: String) {
+        synchronized(lock) {
+            _approvals.update { list ->
+                list.map { item ->
+                    if (item.sessionId == sessionId &&
+                        item.kind !in SANDBOX_APPROVAL_KINDS &&
+                        (item.status == ApprovalStatus.PENDING || item.status == ApprovalStatus.SUBMITTED)
+                    ) {
+                        item.copy(status = ApprovalStatus.CANCELLED)
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+    }
+
+    private fun logicalId(item: PendingApproval): String? =
+        item.promptId?.takeIf { it.isNotBlank() } ?: item.requestId?.takeIf { it.isNotBlank() }
+
+    private fun matchesSameApproval(a: PendingApproval, b: PendingApproval): Boolean =
+        a.key == b.key || (a.sessionId == b.sessionId && logicalId(a) != null && logicalId(a) == logicalId(b))
 
     private fun markStatus(promptId: String?, requestId: String?, newStatus: ApprovalStatus) {
         synchronized(lock) {
@@ -398,4 +485,8 @@ class HermesApprovalStateMachine(
 
     private fun JsonObject.long(key: String): Long? =
         this[key]?.jsonPrimitive?.longOrNull
+
+    companion object {
+        private val SANDBOX_APPROVAL_KINDS = setOf("access", "network")
+    }
 }

@@ -78,7 +78,7 @@ fun HermesAppShell(
     val unreadInboxCount = inboxItems.count { it.unread }
 
     LaunchedEffect(Unit) {
-        container.hermesRepository.connectActiveNode()
+        container.hermesRepository.ensureConnectedActiveNode()
     }
 
     val selectedTab = HermesBackStackController.selectedTab(backStack)

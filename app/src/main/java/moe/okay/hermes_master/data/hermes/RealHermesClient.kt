@@ -36,6 +36,7 @@ import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.CronJob
 import moe.okay.hermes_master.core.model.DiagnosticStep
 import moe.okay.hermes_master.core.model.DiagnosticStepStatus
+import moe.okay.hermes_master.core.model.GatewayErrorCodes
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HostTerminalMeta
 import moe.okay.hermes_master.core.model.InboundFrame
@@ -75,6 +76,7 @@ class RealHermesClient(
     private val credentialVault: CredentialVault,
     private val appScope: CoroutineScope,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val heartbeatIntervalMs: Long = moe.okay.hermes_master.core.network.HermesReconnectPolicy.DEFAULT_HEARTBEAT_INTERVAL_MS,
     private val preferredSessionIdProvider: suspend (nodeId: String, profile: String) -> String? = { _, _ -> null },
     private val onActiveSessionChanged: suspend (nodeId: String, profile: String, sessionId: String?) -> Unit = { _, _, _ -> },
 ) : HermesClient {
@@ -89,6 +91,7 @@ class RealHermesClient(
         scope = appScope,
         streamAssembler = streamAssembler,
         nowMs = nowMs,
+        heartbeatIntervalMs = heartbeatIntervalMs,
         onInteractiveServerRequest = { request ->
             if (request.method == "approval") {
                 approvalStateMachine.onServerApprovalRequest(request) != null
@@ -199,9 +202,12 @@ class RealHermesClient(
         )
 
         scopedScope?.launch {
+            var needsSocketBootstrap = true
             wsClient.connectionState.collect { state ->
                 when (state) {
                     is ConnectionState.Ready -> {
+                        if (!needsSocketBootstrap) return@collect
+                        needsSocketBootstrap = false
                         val sessionsResult = refreshSessions()
                         refreshInbox()
                         refreshCommandsCatalog()
@@ -210,13 +216,22 @@ class RealHermesClient(
                                 preferredSessionIdProvider(activeNode.id, currentProfile)
                             }.getOrNull()
                         }
-                        val targetSessionId = SessionOrdering.pickInitialSessionId(
-                            sessions = sessionsResult.getOrNull().orEmpty(),
-                            currentActiveSessionId = _activeSessionId.value,
-                            preferredSessionId = preferredSessionId,
-                        )
+                        val targetSessionId = _activeSessionId.value?.takeIf { it.isNotBlank() }
+                            ?: SessionOrdering.pickInitialSessionId(
+                                sessions = sessionsResult.getOrNull().orEmpty(),
+                                currentActiveSessionId = null,
+                                preferredSessionId = preferredSessionId,
+                            )
                         if (!targetSessionId.isNullOrBlank()) {
-                            openSessionInternal(targetSessionId, persistSelection = false)
+                            val hasLocalMessages = _messagesBySession.value[targetSessionId].orEmpty().isNotEmpty()
+                            val hasReplayGap = _sessions.value
+                                .firstOrNull { it.sessionId == targetSessionId }
+                                ?.replayGapDetected == true
+                            openSessionInternal(
+                                sessionId = targetSessionId,
+                                persistSelection = false,
+                                omitMessages = hasLocalMessages && !hasReplayGap,
+                            )
                         }
                         scopedScope?.launch {
                             if (refreshApprovalMode().isFailure) {
@@ -230,11 +245,16 @@ class RealHermesClient(
                     is ConnectionState.Disconnected,
                     is ConnectionState.AuthRequired,
                     is ConnectionState.Idle,
-                    -> subscribedSessions.clear()
+                    -> {
+                        needsSocketBootstrap = true
+                        subscribedSessions.clear()
+                    }
 
-                    is ConnectionState.Handshaking,
-                    is ConnectionState.StallProbing,
-                    -> Unit
+                    is ConnectionState.Handshaking -> {
+                        needsSocketBootstrap = true
+                    }
+
+                    is ConnectionState.StallProbing -> Unit
                 }
             }
         }
@@ -327,6 +347,11 @@ class RealHermesClient(
             }
         }
 
+        val activeSid = _activeSessionId.value
+        if (!activeSid.isNullOrBlank() && !mergedById.containsKey(activeSid)) {
+            existingById[activeSid]?.let { mergedById[activeSid] = it }
+        }
+
         val items = SessionOrdering.sortForDisplay(mergedById.values.toList())
         _sessions.value = items
         items
@@ -358,11 +383,16 @@ class RealHermesClient(
     private suspend fun openSessionInternal(
         sessionId: String,
         persistSelection: Boolean,
+        omitMessages: Boolean = false,
     ): Result<SessionSummary> = runCatching {
         val params = buildJsonObject {
             put("session_id", sessionId)
             put("profile", currentProfile)
-            put("display_projection", true)
+            if (omitMessages) {
+                put("omit_messages", true)
+            } else {
+                put("display_projection", true)
+            }
         }
         val res = wsClient.callRpc("session.resume", params) as JsonObject
         updateApprovalModeFromSnapshot(res)
@@ -371,12 +401,16 @@ class RealHermesClient(
             res = res,
             fallbackTitle = existing?.title?.takeIf { it.isNotBlank() } ?: sessionId,
             existing = existing,
+        ).copy(
+            replayGapDetected = if (omitMessages) existing?.replayGapDetected ?: false else false,
         )
         subscribedSessions.add(summary.sessionId)
         _activeSessionId.value = summary.sessionId
         upsertSessionSummary(summary)
         updateStreamWatermarkFromSnapshot(summary.sessionId, res)
-        hydrateSnapshotMessages(summary.sessionId, res)
+        if (!omitMessages) {
+            hydrateSnapshotMessages(summary.sessionId, res, snapshotRunning = summary.running)
+        }
         restorePendingRequestsFromSnapshot(summary.sessionId, res)
         if (persistSelection) {
             persistActiveSession(summary.sessionId)
@@ -629,20 +663,56 @@ class RealHermesClient(
             }
 
             is ApprovalOutboundAction.RpcApprovalRespond -> {
+                if (action.sessionId !in subscribedSessions) {
+                    openSessionInternal(action.sessionId, persistSelection = false, omitMessages = true)
+                }
+                val strictParams = buildJsonObject {
+                    action.toStrictParams().forEach { (k, v) -> put(k, v) }
+                    if (currentProfile.isNotBlank() && !currentProfile.equals("default", ignoreCase = true)) {
+                        put("profile", currentProfile)
+                    }
+                }
+                suspend fun callStrict(): JsonElement = wsClient.callRpc(
+                    method = "approval.respond",
+                    params = strictParams,
+                    timeoutMs = moe.okay.hermes_master.core.network.HermesReconnectPolicy.APPROVAL_RESPOND_TIMEOUT_MS,
+                )
+                suspend fun callLegacy(): JsonElement = wsClient.callRpc(
+                    method = "approval.respond",
+                    params = buildJsonObject {
+                        put("session_id", action.sessionId)
+                        put("request_id", action.promptId)
+                        put("choice", action.choice.wireValue)
+                        if (!reason.isNullOrBlank()) put("reason", reason)
+                        if (currentProfile.isNotBlank() && !currentProfile.equals("default", ignoreCase = true)) {
+                            put("profile", currentProfile)
+                        }
+                    },
+                    timeoutMs = moe.okay.hermes_master.core.network.HermesReconnectPolicy.APPROVAL_RESPOND_TIMEOUT_MS,
+                )
                 try {
-                    wsClient.callRpc(
-                        method = "approval.respond",
-                        params = action.toStrictParams(),
-                        timeoutMs = moe.okay.hermes_master.core.network.HermesReconnectPolicy.APPROVAL_RESPOND_TIMEOUT_MS,
-                    )
+                    try {
+                        callStrict()
+                    } catch (firstErr: HermesRpcException) {
+                        val reasonTag = (firstErr.data as? JsonObject)?.str("reason")
+                        when {
+                            reasonTag == "permission_denied" ||
+                                firstErr.message.contains("permission_denied", ignoreCase = true) -> {
+                                openSessionInternal(action.sessionId, persistSelection = false, omitMessages = true)
+                                callStrict()
+                            }
+                            firstErr.code == GatewayErrorCodes.VALIDATION_SIDECAR -> callLegacy()
+                            else -> throw firstErr
+                        }
+                    }
                     approvalStateMachine.markPathBSettled(action.promptId)
                     approvalStateMachine.markResolvedByKey(approvalKey)
                 } catch (rpcError: HermesRpcException) {
                     if (isStaleApprovalRpcError(rpcError)) {
                         approvalStateMachine.markCancelledByKey(approvalKey)
-                    } else {
-                        approvalStateMachine.revertToPending(approvalKey)
+                        return@runCatching
                     }
+                    approvalStateMachine.revertToPending(approvalKey)
                     throw rpcError
                 } catch (t: Throwable) {
                     approvalStateMachine.revertToPending(approvalKey)
@@ -1426,6 +1496,7 @@ class RealHermesClient(
             "error" -> if (sid != null) {
                 wsClient.isTurnActive = false
                 setSessionRunning(sid, false)
+                approvalStateMachine.reconcileCompletedTurnApprovals(sid, eventGen)
                 val errMsg = event.payload.str("message") ?: "Gateway session error"
                 val activeTurnId = latestStreamingTurnId(sid)
                 if (activeTurnId != null) {
@@ -1484,7 +1555,7 @@ class RealHermesClient(
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
                 } else {
-                    latestStreamingTurnId(sid) ?: "turn-default"
+                    latestStreamingTurnId(sid) ?: "turn-pending-${nowMs()}"
                 }
                 val parsed = TurnSegmentAccumulator.parseDeltaEvent(event)
                 val acc = turnAccumulators.getOrPut(resolvedTurnId) { TurnSegmentAccumulator(resolvedTurnId) }
@@ -1501,7 +1572,7 @@ class RealHermesClient(
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
                 } else {
-                    latestStreamingTurnId(sid) ?: "turn-default"
+                    latestStreamingTurnId(sid) ?: "turn-pending-${nowMs()}"
                 }
                 val deltaText = event.payload.str("text").orEmpty()
                 val acc = turnAccumulators.getOrPut(turnId) { TurnSegmentAccumulator(turnId) }
@@ -1518,7 +1589,7 @@ class RealHermesClient(
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
                 } else {
-                    latestStreamingTurnId(sid) ?: "turn-default"
+                    latestStreamingTurnId(sid) ?: "turn-pending-${nowMs()}"
                 }
                 val acc = turnAccumulators.getOrPut(turnId) { TurnSegmentAccumulator(turnId) }
                 val updatedText = acc.sealInterim(
@@ -1538,7 +1609,7 @@ class RealHermesClient(
                     rebindPendingTurnIfNeeded(sid, rawTurnId)
                     rawTurnId
                 } else {
-                    latestStreamingTurnId(sid) ?: "turn-default"
+                    latestStreamingTurnId(sid) ?: "turn-pending-${nowMs()}"
                 }
                 applyToolEvent(sid, turnId, event)
             }
@@ -1546,6 +1617,7 @@ class RealHermesClient(
             "message.complete" -> if (sid != null) {
                 wsClient.isTurnActive = false
                 setSessionRunning(sid, false)
+                approvalStateMachine.reconcileCompletedTurnApprovals(sid, eventGen)
                 val rawTurnId = event.payload.str("turn_id")
                 val turnId = if (!rawTurnId.isNullOrBlank()) {
                     rebindPendingTurnIfNeeded(sid, rawTurnId, includeInterrupted = true)
@@ -1810,9 +1882,14 @@ class RealHermesClient(
         val rawInlineDiffByCallId: Map<String, ArrayDeque<String>>,
     )
 
-    private fun hydrateSnapshotMessages(sessionId: String, res: JsonObject) {
+    private fun hydrateSnapshotMessages(
+        sessionId: String,
+        res: JsonObject,
+        snapshotRunning: Boolean = false,
+    ) {
         val omitted = res.bool("messages_omitted") ?: false
-        if (omitted && _messagesBySession.value[sessionId].orEmpty().isNotEmpty()) {
+        val existing = _messagesBySession.value[sessionId].orEmpty()
+        if (omitted && existing.isNotEmpty()) {
             return
         }
         val displayRows = res["display_messages"] as? JsonArray
@@ -1820,8 +1897,37 @@ class RealHermesClient(
         val rows = displayRows ?: rawRows ?: return
         val enrichment = buildTranscriptEnrichment(rawRows ?: displayRows)
         val parsed = parseTranscriptMessages(sessionId, rows, enrichment)
-        if (!omitted || parsed.isNotEmpty()) {
-            _messagesBySession.update { map -> map + (sessionId to parsed) }
+
+        val hasInFlightLocal = existing.any { it.status == MessageStatus.STREAMING || it.id.startsWith("u-") }
+        if (parsed.isEmpty() && existing.isNotEmpty() && hasInFlightLocal) {
+            return
+        }
+
+        val merged = if (snapshotRunning && existing.isNotEmpty()) {
+            val tail = mutableListOf<ChatMessage>()
+            val last = existing.lastOrNull()
+            if (last != null && last.role == ChatRole.ASSISTANT && last.status == MessageStatus.STREAMING) {
+                val prevUser = existing.dropLast(1).lastOrNull()
+                if (prevUser != null && prevUser.role == ChatRole.USER && prevUser.id.startsWith("u-")) {
+                    val lastParsedUser = parsed.lastOrNull { it.role == ChatRole.USER }
+                    if (lastParsedUser?.content?.trim() != prevUser.content.trim()) {
+                        tail += prevUser
+                    }
+                }
+                tail += last
+            }
+            val parsedIds = parsed.mapTo(HashSet()) { it.id }
+            val parsedTurnIds = parsed.mapNotNullTo(HashSet()) { it.turnId }
+            val filteredTail = tail.filter { candidate ->
+                candidate.id !in parsedIds && (candidate.turnId == null || candidate.turnId !in parsedTurnIds)
+            }
+            parsed + filteredTail
+        } else {
+            parsed
+        }
+
+        if (!omitted || merged.isNotEmpty()) {
+            _messagesBySession.update { map -> map + (sessionId to merged) }
         }
     }
 
@@ -2166,10 +2272,14 @@ class RealHermesClient(
         val hasPrompts = res.containsKey("prompts")
         if (!hasOpenRequests && !hasPrompts) return
 
+        val genFallback = res.long("execution_generation")
         val activeKeys = LinkedHashSet<String>()
         if (hasOpenRequests) {
-            approvalStateMachine.restoreOpenRequests(sessionId, res["open_requests"] as? JsonArray)
-                .forEach { activeKeys.add(it.key) }
+            approvalStateMachine.restoreOpenRequests(
+                sessionIdFallback = sessionId,
+                openRequests = res["open_requests"] as? JsonArray,
+                executionGenerationFallback = genFallback,
+            ).forEach { activeKeys.add(it.key) }
         }
         if (hasPrompts) {
             val prompts = res["prompts"] as? JsonArray
@@ -2181,15 +2291,20 @@ class RealHermesClient(
                     },
                 )
             }
-            approvalStateMachine.restoreOpenRequests(sessionId, approvalPrompts)
-                .forEach { activeKeys.add(it.key) }
+            approvalStateMachine.restoreOpenRequests(
+                sessionIdFallback = sessionId,
+                openRequests = approvalPrompts,
+                executionGenerationFallback = genFallback,
+            ).forEach { activeKeys.add(it.key) }
         }
         approvalStateMachine.reconcileSessionApprovals(sessionId, activeKeys)
     }
 
     private fun isStaleApprovalRpcError(error: HermesRpcException): Boolean {
-        if (error.code in setOf(4001, 4004, 4009)) return true
-        return STALE_APPROVAL_REGEX.containsMatchIn(error.message)
+        val reason = (error.data as? JsonObject)?.str("reason")
+        return reason in setOf("stale_generation", "not_found", "already_resolved") ||
+            error.code in setOf(4004, 4009) ||
+            STALE_APPROVAL_REGEX.containsMatchIn(error.message)
     }
 
     private fun latestEmptyPendingTurnId(sessionId: String): String? =

@@ -1638,6 +1638,241 @@ class RealHermesProtocolIntegrationTest {
         client.disconnect()
     }
 
+    @Test
+    fun realClient_heartbeatPingDuringStreaming_doesNotReloadOrWipeMessages(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+            heartbeatIntervalMs = 80L,
+        )
+        val pingCount = AtomicInteger(0)
+        val resumeCount = AtomicInteger(0)
+        var socketRef: WebSocket? = null
+
+        server.enqueue(
+            MockResponse.Builder()
+                .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            socketRef = webSocket
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":true,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-hb","version":"2026.12.0"}}}""",
+                            )
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                            val method = json["method"]?.jsonPrimitive?.content ?: return
+                            val id = json["id"]?.jsonPrimitive?.content ?: return
+                            when (method) {
+                                "client.hello" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                                )
+                                "runtime.describe" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                )
+                                "session.list" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-hb","title":"Heartbeat Chat","source":"gui","last_active_at":2000.0}]}}""",
+                                )
+                                "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                "session.resume" -> {
+                                    resumeCount.incrementAndGet()
+                                    webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-hb","stored_session_id":"s-hb","messages":[],"message_count":0,"running":false,"authority_epoch":1,"replay_epoch":"ep-hb","last_sequence":0,"subscription_id":"sub-hb","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{"title":"Heartbeat Chat","source":"gui"}}}""",
+                                    )
+                                }
+                                "prompt.submit" -> webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"status":"queued","admission_id":"adm-hb"}}""",
+                                )
+                                "gateway.ping" -> {
+                                    val count = pingCount.incrementAndGet()
+                                    if (count >= 2) {
+                                        Thread.sleep(count * 10L)
+                                    }
+                                    webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{}}""")
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val node = GatewayNodeConfig(
+            id = "test-hb-node",
+            name = "Heartbeat Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-hb" }
+
+            client.sendPrompt("s-hb", "Start long generation").getOrThrow()
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-hb","seq":1,"replay_epoch":"ep-hb","execution_generation":2,"payload":{"turn_id":"t-hb-1"}}}""",
+            )
+            socketRef?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-hb","seq":2,"replay_epoch":"ep-hb","execution_generation":2,"payload":{"turn_id":"t-hb-1","text":"streaming chunk"}}}""",
+            )
+
+            // Wait through multiple heartbeat pings updating Ready.rttMs
+            client.connectionState.first {
+                it is ConnectionState.Ready && it.rttMs != null && pingCount.get() >= 2
+            }
+
+            assertEquals(1, resumeCount.get())
+            val msgs = client.messagesBySession.value["s-hb"].orEmpty()
+            assertEquals(2, msgs.size)
+            assertEquals("Start long generation", msgs[0].content)
+            assertEquals("streaming chunk", msgs[1].content)
+            assertEquals(MessageStatus.STREAMING, msgs[1].status)
+        }
+
+        client.disconnect()
+    }
+
+    @Test
+    fun realClient_reconnectAndRefreshSessionsOmission_preservesLiveStreamingCards(): Unit = runBlocking {
+        val okHttp = HermesOkHttpFactory.create()
+        val client = RealHermesClient(
+            okHttpClient = okHttp,
+            credentialVault = InMemoryCredentialVault(),
+            appScope = clientScope,
+        )
+        val listCallCount = AtomicInteger(0)
+        val recordedResumes = CopyOnWriteArrayList<JsonObject>()
+        var socket1Ref: WebSocket? = null
+
+        fun installSocketResponse(isReconnect: Boolean) {
+            server.enqueue(
+                MockResponse.Builder()
+                    .setHeader("Sec-WebSocket-Protocol", "hermes-gateway-v1")
+                    .webSocketUpgrade(
+                        object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                if (!isReconnect) socket1Ref = webSocket
+                                webSocket.send(
+                                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":false,"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-rc","version":"2026.12.0"}}}""",
+                                )
+                            }
+
+                            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                                webSocket.close(code, reason)
+                            }
+
+                            override fun onMessage(webSocket: WebSocket, text: String) {
+                                val json = HermesJsonRpcCodec.wireJson.parseToJsonElement(text).jsonObject
+                                val method = json["method"]?.jsonPrimitive?.content ?: return
+                                val id = json["id"]?.jsonPrimitive?.content ?: return
+                                val params = json["params"]?.jsonObject ?: buildJsonObject {}
+                                when (method) {
+                                    "client.hello" -> {
+                                        val replayJson = if (isReconnect) {
+                                            """[{"session_id":"s-rc","replay_epoch":"ep-rc","snapshot_required":false,"events":[{"type":"message.delta","session_id":"s-rc","seq":3,"replay_epoch":"ep-rc","execution_generation":2,"payload":{"turn_id":"t-rc-1","text":"chunk-2","segment":0,"offset":8}}]}]"""
+                                        } else {
+                                            """[]"""
+                                        }
+                                        webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":$replayJson,"open_requests":[]}}""",
+                                        )
+                                    }
+                                    "runtime.describe" -> webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"version":"2026.12.0"}}""",
+                                    )
+                                    "session.list" -> {
+                                        val callNum = listCallCount.incrementAndGet()
+                                        // Calls 1-2 (initial stored+live) include s-rc; later refreshes omit s-rc.
+                                        val sessionsJson = if (callNum <= 2) {
+                                            """[{"session_id":"s-rc","title":"Active Streaming","source":"gui","last_active_at":2000.0}]"""
+                                        } else {
+                                            """[{"session_id":"s-other","title":"Other Chat","source":"gui","last_active_at":3000.0}]"""
+                                        }
+                                        webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"sessions":$sessionsJson}}""")
+                                    }
+                                    "inbox.list" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""")
+                                    "commands.catalog" -> webSocket.send("""{"jsonrpc":"2.0","id":"$id","result":{"categories":[]}}""")
+                                    "session.resume" -> {
+                                        recordedResumes.add(params)
+                                        val lastSeq = if (isReconnect) 3 else 0
+                                        val runningFlag = isReconnect
+                                        webSocket.send(
+                                            """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-rc","stored_session_id":"s-rc","messages":[],"message_count":0,"running":$runningFlag,"authority_epoch":1,"replay_epoch":"ep-rc","last_sequence":$lastSeq,"subscription_id":"sub-rc","revision":2,"execution_generation":2,"pending":[],"prompts":[],"info":{"title":"Active Streaming","source":"gui","running":$runningFlag}}}""",
+                                        )
+                                    }
+                                    "prompt.submit" -> webSocket.send(
+                                        """{"jsonrpc":"2.0","id":"$id","result":{"status":"queued","admission_id":"adm-rc"}}""",
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    .build(),
+            )
+        }
+
+        installSocketResponse(isReconnect = false)
+        installSocketResponse(isReconnect = true)
+
+        val node = GatewayNodeConfig(
+            id = "test-rc-node",
+            name = "Reconnect Gateway",
+            baseUrl = server.url("/").toString(),
+            kind = NodeKind.LOCAL_LOOPBACK,
+            authMode = GatewayAuthMode.NONE,
+        )
+
+        withTimeout(5_000L) {
+            client.connect(node = node, profile = "default")
+            client.connectionState.first { it is ConnectionState.Ready }
+            client.activeSessionId.first { it == "s-rc" }
+
+            client.sendPrompt("s-rc", "Keep streaming across drop").getOrThrow()
+            socket1Ref?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s-rc","seq":1,"replay_epoch":"ep-rc","execution_generation":2,"payload":{"turn_id":"t-rc-1"}}}""",
+            )
+            socket1Ref?.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"s-rc","seq":2,"replay_epoch":"ep-rc","execution_generation":2,"payload":{"turn_id":"t-rc-1","text":"chunk-1 ","segment":0,"offset":0}}}""",
+            )
+            client.messagesBySession.first { map ->
+                map["s-rc"]?.lastOrNull()?.content == "chunk-1 "
+            }
+
+            // Partial/truncated session.list omits s-rc: client must retain s-rc and its messages.
+            client.refreshSessions().getOrThrow()
+            assertTrue(client.sessions.value.any { it.sessionId == "s-rc" })
+            assertEquals("s-rc", client.activeSessionId.value)
+            assertEquals("chunk-1 ", client.messagesBySession.value["s-rc"]?.lastOrNull()?.content)
+
+            // Drop socket 1 mid-stream; socket 2 reconnects and resumes with omit_messages=true.
+            val resumesBeforeDrop = recordedResumes.size
+            socket1Ref?.close(1011, "transient drop")
+            client.messagesBySession.first { map ->
+                map["s-rc"]?.lastOrNull()?.content == "chunk-1 chunk-2"
+            }
+            while (recordedResumes.size <= resumesBeforeDrop) {
+                kotlinx.coroutines.delay(15L)
+            }
+            val reconnectResume = recordedResumes.last()
+            assertEquals("s-rc", reconnectResume["session_id"]?.jsonPrimitive?.content)
+            assertEquals(true, reconnectResume["omit_messages"]?.jsonPrimitive?.booleanOrNull)
+            assertEquals("s-rc", client.activeSessionId.value)
+        }
+
+        client.disconnect()
+    }
+
     private class ConcurrentMapHolder {
         private val map = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         operator fun get(key: String): Boolean? = map[key]

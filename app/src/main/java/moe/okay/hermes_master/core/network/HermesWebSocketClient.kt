@@ -65,13 +65,14 @@ class HermesWebSocketClient(
     private val streamAssembler: HermesStreamAssembler = HermesStreamAssembler(),
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val randomProvider: () -> Double = { Random.nextDouble() },
+    private val heartbeatIntervalMs: Long = HermesReconnectPolicy.DEFAULT_HEARTBEAT_INTERVAL_MS,
     private val onInteractiveServerRequest: suspend (InboundFrame.ServerRequest) -> Boolean = { false },
     private val onReplayOpenRequests: (String?, JsonArray?) -> Unit = { _, _ -> },
 ) {
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
-    private val _events = MutableSharedFlow<InboundFrame.Event>(extraBufferCapacity = 256)
+    private val _events = MutableSharedFlow<InboundFrame.Event>(extraBufferCapacity = 2048)
     val events: SharedFlow<InboundFrame.Event> = _events.asSharedFlow()
 
     private val pendingRpc = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
@@ -387,7 +388,7 @@ class HermesWebSocketClient(
                             } else {
                                 val accepted = streamAssembler.onInboundEvent(frame)
                                 if (accepted != null) {
-                                    _events.tryEmit(accepted)
+                                    emitEvent(accepted)
                                 }
                             }
                         }
@@ -615,7 +616,7 @@ class HermesWebSocketClient(
 
         if (res == null) {
             streamAssembler.releaseReplayHold(sessionId, emptyList(), snapshotRequired = true)
-                .forEach { _events.tryEmit(it) }
+                .forEach { emitEvent(it) }
             return
         }
 
@@ -626,7 +627,7 @@ class HermesWebSocketClient(
         }
         onReplayOpenRequests(sessionId, res["open_requests"] as? JsonArray)
         streamAssembler.releaseReplayHold(sessionId, events, snapshotRequired, newEpoch)
-            .forEach { _events.tryEmit(it) }
+            .forEach { emitEvent(it) }
     }
 
     private fun processPerSessionReplay(perSessionReplay: JsonElement?) {
@@ -663,7 +664,7 @@ class HermesWebSocketClient(
         }
         onReplayOpenRequests(sid, obj["open_requests"] as? JsonArray)
         streamAssembler.releaseReplayHold(sid, events, snapshotRequired, epoch)
-            .forEach { _events.tryEmit(it) }
+            .forEach { emitEvent(it) }
     }
 
     private fun parseEmbeddedEvent(
@@ -718,7 +719,7 @@ class HermesWebSocketClient(
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
             while (isActive && activeWebSocket === ws) {
-                delay(HermesReconnectPolicy.DEFAULT_HEARTBEAT_INTERVAL_MS)
+                delay(heartbeatIntervalMs)
                 if (activeWebSocket !== ws) break
 
                 val silentMs = nowMs() - lastLivenessAtMs
@@ -727,7 +728,7 @@ class HermesWebSocketClient(
                     break
                 }
 
-                if (silentMs >= HermesReconnectPolicy.DEFAULT_HEARTBEAT_INTERVAL_MS) {
+                if (silentMs >= heartbeatIntervalMs) {
                     val probeStart = nowMs()
                     val probeOk = try {
                         callRpc(
@@ -767,6 +768,12 @@ class HermesWebSocketClient(
         }
     }
 
+    private fun emitEvent(event: InboundFrame.Event) {
+        if (!_events.tryEmit(event) && event.type in CRITICAL_CONTROL_EVENTS) {
+            scope.launch { _events.emit(event) }
+        }
+    }
+
     private fun failAllPendingRpc(reason: String) {
         val keys = pendingRpc.keys.toList()
         keys.forEach { key ->
@@ -775,6 +782,16 @@ class HermesWebSocketClient(
     }
 
     companion object {
+        private val CRITICAL_CONTROL_EVENTS = setOf(
+            "approval.request",
+            "approval.settled",
+            "approval.cancelled",
+            "request.cancel",
+            "message.complete",
+            "error",
+            "session.replay_gap",
+        )
+
         private val DESKTOP_ONLY_PREFIXES = listOf(
             "terminal.read",
             "preview.",

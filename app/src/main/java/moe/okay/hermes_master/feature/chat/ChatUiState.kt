@@ -78,7 +78,7 @@ fun HermesApprovalDecision.toApprovalChoice(): ApprovalChoice = when (this) {
 }
 
 fun PendingApproval.isActionable(): Boolean =
-    status == ApprovalStatus.PENDING || status == ApprovalStatus.SUBMITTED
+    status == ApprovalStatus.PENDING
 
 fun PendingApproval.toAllowedDecisions(): Set<HermesApprovalDecision> {
     val allowed = LinkedHashSet<HermesApprovalDecision>()

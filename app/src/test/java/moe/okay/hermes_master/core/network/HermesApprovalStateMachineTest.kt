@@ -228,4 +228,155 @@ class HermesApprovalStateMachineTest {
         sm.reconcileSessionApprovals("s-gen", activeKeys = emptySet())
         assertEquals(ApprovalStatus.CANCELLED, sm.approvals.value.single().status)
     }
+
+    @Test
+    fun duplicateAndCrossPathApprovals_doNotResurrectSubmittedOrResolved(): Unit {
+        val sm = HermesApprovalStateMachine(nowMs = { 12_000L })
+        val reqEvent = InboundFrame.Event(
+            type = "approval.request",
+            sessionId = "s-dup",
+            executionGeneration = 3L,
+            payload = buildJsonObject {
+                put("prompt_id", "shared-id-1")
+                put("command", "chmod 777 /tmp/test")
+            },
+        )
+        sm.onCanonicalApprovalEvent(reqEvent)
+        assertEquals(1, sm.approvals.value.size)
+
+        // Same logical ID delivered via Path A updates in place while still PENDING.
+        sm.onServerApprovalRequest(
+            InboundFrame.ServerRequest(
+                id = "srq-same-1",
+                method = "approval",
+                params = buildJsonObject {
+                    put("session_id", "s-dup")
+                    put("request_id", "shared-id-1")
+                    put("command", "chmod 777 /tmp/test")
+                },
+            ),
+        )
+        assertEquals(1, sm.approvals.value.size)
+
+        // Build decision transitions Path B to SUBMITTED (or Path A to RESOLVED); replayed frames must NOT revert to PENDING.
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.request",
+                sessionId = "s-dup",
+                executionGeneration = 3L,
+                payload = buildJsonObject {
+                    put("prompt_id", "shared-id-2")
+                    put("command", "rm -rf /tmp/other")
+                },
+            ),
+        )
+        assertNotNull(sm.buildDecisionAction("pathB:shared-id-2", ApprovalChoice.ONCE))
+        assertEquals(ApprovalStatus.SUBMITTED, sm.approvals.value.first { it.key == "pathB:shared-id-2" }.status)
+
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.request",
+                sessionId = "s-dup",
+                executionGeneration = 3L,
+                payload = buildJsonObject {
+                    put("prompt_id", "shared-id-2")
+                    put("command", "rm -rf /tmp/other")
+                },
+            ),
+        )
+        assertEquals(ApprovalStatus.SUBMITTED, sm.approvals.value.first { it.key == "pathB:shared-id-2" }.status)
+
+        // Snapshot reconciliation clears SUBMITTED entries missing from activeKeys to RESOLVED.
+        sm.reconcileSessionApprovals("s-dup", activeKeys = setOf("pathA:shared-id-1"))
+        assertEquals(ApprovalStatus.RESOLVED, sm.approvals.value.first { it.key == "pathB:shared-id-2" }.status)
+    }
+
+    @Test
+    fun approvalCancelled_handlesPluralRequestIdsAndCountFallback_andTurnCompletionPreservesSandbox(): Unit {
+        val sm = HermesApprovalStateMachine(nowMs = { 20_000L })
+        sm.onServerApprovalRequest(
+            InboundFrame.ServerRequest(
+                id = "srq-c1",
+                method = "approval",
+                params = buildJsonObject {
+                    put("session_id", "s-can")
+                    put("request_id", "req-plural-1")
+                    put("command", "sudo ls")
+                },
+            ),
+        )
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.cancelled",
+                sessionId = "s-can",
+                payload = buildJsonObject {
+                    put("session_id", "s-can")
+                    put("cancelled_count", 1)
+                    put(
+                        "request_ids",
+                        buildJsonArray {
+                            add(JsonPrimitive("req-plural-1"))
+                        },
+                    )
+                },
+            ),
+        )
+        assertEquals(ApprovalStatus.CANCELLED, sm.approvals.value.first { it.key == "pathA:req-plural-1" }.status)
+
+        // Empty request_ids + cancelled_count > 0 cancels non-sandbox approvals only.
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.request",
+                sessionId = "s-can",
+                executionGeneration = 5L,
+                payload = buildJsonObject {
+                    put("prompt_id", "p-cmd")
+                    put("kind", "command")
+                    put("command", "dd if=/dev/zero of=/tmp/x")
+                },
+            ),
+        )
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.request",
+                sessionId = "s-can",
+                executionGeneration = 5L,
+                payload = buildJsonObject {
+                    put("prompt_id", "p-sandbox")
+                    put("kind", "network")
+                    put("host", "api.example.com")
+                },
+            ),
+        )
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.cancelled",
+                sessionId = "s-can",
+                payload = buildJsonObject {
+                    put("session_id", "s-can")
+                    put("cancelled_count", 1)
+                    put("request_ids", buildJsonArray { })
+                },
+            ),
+        )
+        assertEquals(ApprovalStatus.CANCELLED, sm.approvals.value.first { it.key == "pathB:p-cmd" }.status)
+        assertEquals(ApprovalStatus.PENDING, sm.approvals.value.first { it.key == "pathB:p-sandbox" }.status)
+
+        // Turn completion reconciles command approvals while keeping sandbox approvals alive.
+        sm.onCanonicalApprovalEvent(
+            InboundFrame.Event(
+                type = "approval.request",
+                sessionId = "s-can",
+                executionGeneration = 5L,
+                payload = buildJsonObject {
+                    put("prompt_id", "p-turn-cmd")
+                    put("command", "echo hi")
+                },
+            ),
+        )
+        assertNotNull(sm.buildDecisionAction("pathB:p-turn-cmd", ApprovalChoice.ONCE))
+        sm.reconcileCompletedTurnApprovals(sessionId = "s-can", executionGeneration = 5L)
+        assertEquals(ApprovalStatus.RESOLVED, sm.approvals.value.first { it.key == "pathB:p-turn-cmd" }.status)
+        assertEquals(ApprovalStatus.PENDING, sm.approvals.value.first { it.key == "pathB:p-sandbox" }.status)
+    }
 }

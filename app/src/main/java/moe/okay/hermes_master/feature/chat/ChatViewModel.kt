@@ -82,11 +82,12 @@ class ChatViewModel(
         val preferredSessionId = prefs.activeNode?.let { node ->
             prefs.lastActiveSessionIdFor(node.id, prefs.activeProfile)
         }
-        val resolvedSessionId = SessionOrdering.pickInitialSessionId(
-            sessions = snap.sessions,
-            currentActiveSessionId = snap.activeSessionId,
-            preferredSessionId = preferredSessionId,
-        )
+        val resolvedSessionId = snap.activeSessionId?.takeIf { it.isNotBlank() }
+            ?: SessionOrdering.pickInitialSessionId(
+                sessions = snap.sessions,
+                currentActiveSessionId = null,
+                preferredSessionId = preferredSessionId,
+            )
         val messages = if (resolvedSessionId != null) {
             snap.messagesBySession[resolvedSessionId].orEmpty()
         } else {
@@ -133,11 +134,8 @@ class ChatViewModel(
     )
 
     fun ensureConnected() {
-        val state = repository.activeClient.value.connectionState.value
-        if (state is ConnectionState.Idle || state is ConnectionState.Disconnected) {
-            viewModelScope.launch {
-                repository.connectActiveNode()
-            }
+        viewModelScope.launch {
+            repository.ensureConnectedActiveNode()
         }
     }
 

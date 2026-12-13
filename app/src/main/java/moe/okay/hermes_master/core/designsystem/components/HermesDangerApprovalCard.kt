@@ -80,8 +80,8 @@ fun HermesDangerApprovalCard(
         border = BorderStroke(1.dp, extended.dangerApproval.copy(alpha = 0.4f)),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -212,7 +212,7 @@ fun HermesDangerApprovalCard(
                 }
             }
 
-            val showScopeRow = showSession || (showAlways && !armedAlwaysAllow)
+            val showScopeRow = !armedAlwaysAllow && (showSession || showAlways)
             if (showScopeRow) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -274,28 +274,46 @@ fun HermesDangerApprovalCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = extended.dangerApproval,
                     )
-                    OutlinedButton(
-                        onClick = {
-                            armedAlwaysAllow = false
-                            onDecision(HermesApprovalDecision.Always)
-                        },
-                        enabled = !isSubmitting,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = extended.dangerApproval.copy(alpha = 0.14f),
-                            contentColor = extended.dangerApproval,
-                        ),
-                        border = BorderStroke(1.dp, extended.dangerApproval),
-                        contentPadding = buttonPadding,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.approval_always_confirm),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        OutlinedButton(
+                            onClick = { armedAlwaysAllow = false },
+                            enabled = !isSubmitting,
+                            contentPadding = buttonPadding,
+                            modifier = Modifier.defaultMinSize(minWidth = 80.dp, minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.common_cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                armedAlwaysAllow = false
+                                onDecision(HermesApprovalDecision.Always)
+                            },
+                            enabled = !isSubmitting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = extended.dangerApproval,
+                                contentColor = extended.onDangerApproval,
+                            ),
+                            contentPadding = buttonPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_always_confirm),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
