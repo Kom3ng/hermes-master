@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +41,9 @@ import java.util.Locale
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
+import moe.okay.hermes_master.core.designsystem.icon.HermesToolCategory
+import moe.okay.hermes_master.core.designsystem.icon.HermesToolIcons
+import moe.okay.hermes_master.core.designsystem.text.AnsiTextParser
 import moe.okay.hermes_master.core.designsystem.theme.HermesMotion
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.model.ToolCallStatus
@@ -129,8 +135,21 @@ fun ToolCallStepCard(
     modifier: Modifier = Modifier,
 ) {
     val extended = HermesTheme.extendedColors
+    val colorScheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(step.toolId) {
         mutableStateOf(step.status == ToolCallStatus.FAILED || !step.inlineDiff.isNullOrBlank())
+    }
+    val toolVisual = remember(step.name) { HermesToolIcons.resolve(step.name) }
+    val (iconBadgeContainer, iconBadgeContent) = when {
+        step.status == ToolCallStatus.FAILED -> colorScheme.errorContainer to colorScheme.onErrorContainer
+        toolVisual.category == HermesToolCategory.TERMINAL ||
+            toolVisual.category == HermesToolCategory.CODE -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
+        toolVisual.category == HermesToolCategory.FILE -> colorScheme.secondaryContainer to colorScheme.onSecondaryContainer
+        toolVisual.category == HermesToolCategory.WEB ||
+            toolVisual.category == HermesToolCategory.BROWSER -> colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
+        toolVisual.category == HermesToolCategory.MEDIA -> extended.thinkingContainer to extended.onThinkingContainer
+        toolVisual.category == HermesToolCategory.INTEGRATION -> extended.successContainer to extended.onSuccessContainer
+        else -> colorScheme.surfaceContainerHighest to colorScheme.onSurfaceVariant
     }
 
     val statusText = when (step.status) {
@@ -173,11 +192,20 @@ fun ToolCallStepCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.Tool,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = iconBadgeContainer,
+                    contentColor = iconBadgeContent,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = toolVisual.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -188,9 +216,12 @@ fun ToolCallStepCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val subtitle = step.context?.takeIf { it.isNotBlank() }
-                        ?: step.progressMessage?.takeIf { it.isNotBlank() }
-                        ?: step.resultSummary?.takeIf { it.isNotBlank() }
+                    val subtitle = remember(step.context, step.progressMessage, step.resultSummary) {
+                        val raw = step.context?.takeIf { it.isNotBlank() }
+                            ?: step.progressMessage?.takeIf { it.isNotBlank() }
+                            ?: step.resultSummary?.takeIf { it.isNotBlank() }
+                        raw?.let(AnsiTextParser::stripAnsi)?.trim()?.takeIf { it.isNotBlank() }
+                    }
                     if (subtitle != null) {
                         Text(
                             text = subtitle,
@@ -286,20 +317,29 @@ fun ToolCallStepCard(
                             color = extended.codeSurface,
                             contentColor = extended.onCodeSurface,
                         ) {
-                            Text(
-                                text = argsDisplay,
-                                style = HermesTheme.codeTypography.codeBlock,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(10.dp),
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = argsDisplay,
+                                    style = HermesTheme.codeTypography.codeBlock,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(10.dp),
+                                )
+                            }
                         }
                     }
 
                     val outputDisplay = step.outputText?.takeIf { it.isNotBlank() }
                         ?: step.resultSummary?.takeIf { it.isNotBlank() }
                     if (outputDisplay != null) {
+                        val renderedOutput = remember(outputDisplay, extended.onCodeSurface, extended.codeSurface) {
+                            AnsiTextParser.toAnnotatedString(
+                                input = outputDisplay,
+                                defaultForeground = extended.onCodeSurface,
+                                defaultBackground = extended.codeSurface,
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.chat_tool_output_label),
                             style = MaterialTheme.typography.labelSmall,
@@ -309,20 +349,30 @@ fun ToolCallStepCard(
                             color = extended.codeSurface,
                             contentColor = extended.onCodeSurface,
                         ) {
-                            Text(
-                                text = outputDisplay,
-                                style = HermesTheme.codeTypography.codeBlock,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 280.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(10.dp),
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = renderedOutput,
+                                    style = HermesTheme.codeTypography.codeBlock,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 280.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(10.dp),
+                                )
+                            }
                         }
                     }
 
-                    if (!step.inlineDiff.isNullOrBlank()) {
+                    val diffText = step.inlineDiff
+                    if (!diffText.isNullOrBlank()) {
+                        val renderedDiff = remember(diffText, extended.onCodeSurface, extended.codeSurface) {
+                            AnsiTextParser.formatUnifiedDiff(
+                                diff = diffText,
+                                defaultForeground = extended.onCodeSurface,
+                                defaultBackground = extended.codeSurface,
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.chat_tool_diff_label),
                             style = MaterialTheme.typography.labelSmall,
@@ -332,14 +382,16 @@ fun ToolCallStepCard(
                             color = extended.codeSurface,
                             contentColor = extended.onCodeSurface,
                         ) {
-                            Text(
-                                text = step.inlineDiff,
-                                style = HermesTheme.codeTypography.codeBlock,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(10.dp),
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = renderedDiff,
+                                    style = HermesTheme.codeTypography.codeBlock,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(10.dp),
+                                )
+                            }
                         }
                     }
 

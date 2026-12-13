@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +70,7 @@ import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
+import moe.okay.hermes_master.core.designsystem.text.AnsiTextParser
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.model.TerminalProcessEntry
 import moe.okay.hermes_master.core.model.TerminalTransportMode
@@ -265,18 +267,31 @@ fun TerminalScreen(
                     )
                 }
 
+                val extendedColors = HermesTheme.extendedColors
+                val renderedTerminalOutput = remember(
+                    uiState.visibleOutput,
+                    extendedColors.onCodeSurface,
+                    extendedColors.codeSurface,
+                ) {
+                    AnsiTextParser.toAnnotatedString(
+                        input = uiState.visibleOutput,
+                        defaultForeground = extendedColors.onCodeSurface,
+                        defaultBackground = extendedColors.codeSurface,
+                    )
+                }
+
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = HermesTheme.extendedColors.codeSurface,
-                    contentColor = HermesTheme.extendedColors.onCodeSurface,
-                    border = BorderStroke(1.dp, HermesTheme.extendedColors.codeBorder),
+                    color = extendedColors.codeSurface,
+                    contentColor = extendedColors.onCodeSurface,
+                    border = BorderStroke(1.dp, extendedColors.codeBorder),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
                     SelectionContainer {
                         Text(
-                            text = uiState.visibleOutput,
+                            text = renderedTerminalOutput,
                             style = HermesTheme.codeTypography.terminal,
                             modifier = Modifier
                                 .fillMaxSize()

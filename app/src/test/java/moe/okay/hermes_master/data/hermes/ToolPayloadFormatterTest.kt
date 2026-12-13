@@ -110,4 +110,19 @@ class ToolPayloadFormatterTest {
         assertTrue(outputText.length <= 16_030)
         assertTrue(outputText.endsWith("… (truncated)"))
     }
+
+    @Test
+    fun formatResult_preservesAnsiInOutputTextWhileStrippingFromSummary() {
+        val rawJson = """{"output":"\u001b[32mPASS\u001b[0m all 12 checks\n\u001b[36mDetails\u001b[0m","exit_code":0}"""
+
+        val formatted = ToolPayloadFormatter.formatResult(
+            toolName = "terminal",
+            resultElement = null,
+            rawContentText = rawJson,
+        )
+
+        assertFalse(formatted.isError)
+        assertEquals("exit 0 · PASS all 12 checks", formatted.summary)
+        assertEquals("\u001B[32mPASS\u001B[0m all 12 checks\n\u001B[36mDetails\u001B[0m", formatted.outputText)
+    }
 }

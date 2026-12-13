@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import moe.okay.hermes_master.core.designsystem.text.AnsiTextParser
 
 data class FormattedToolArgs(
     val argsPreview: String,
@@ -138,7 +139,10 @@ object ToolPayloadFormatter {
         explicitSummary: String? = null,
         explicitIsError: Boolean = false,
     ): FormattedToolResult {
-        val cleanExplicitSummary = explicitSummary?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanExplicitSummary = explicitSummary
+            ?.let(AnsiTextParser::stripAnsi)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         val resolved = resolveJsonElement(resultElement)
             ?: rawContentText?.trim()?.takeIf { it.isNotEmpty() }?.let(::parseJsonOrPrimitive)
 
@@ -258,9 +262,9 @@ object ToolPayloadFormatter {
             obj.bool("ok") == false
 
         val summary = explicitSummary
-            ?: obj.str("summary")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: obj.str("message")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: obj.str("status")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.str("summary")?.let(AnsiTextParser::stripAnsi)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.str("message")?.let(AnsiTextParser::stripAnsi)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: obj.str("status")?.let(AnsiTextParser::stripAnsi)?.trim()?.takeIf { it.isNotEmpty() }
             ?: pretty?.firstNonBlankLine()?.take(MAX_SUMMARY_CHARS)
 
         return FormattedToolResult(
@@ -324,7 +328,8 @@ object ToolPayloadFormatter {
     }
 
     private fun String.firstNonBlankLine(): String? =
-        lineSequence()
+        AnsiTextParser.stripAnsi(this)
+            .lineSequence()
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() }
 

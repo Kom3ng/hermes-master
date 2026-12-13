@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
+import moe.okay.hermes_master.core.designsystem.text.AnsiTextParser
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.feature.chat.ChatMarkdownParser
 import moe.okay.hermes_master.feature.chat.CodeTokenKind
@@ -167,8 +168,16 @@ private fun MarkdownCodeBlockCard(
         }
     }
 
-    val highlighted = remember(code, language) {
-        buildSyntaxHighlightedCode(code = code, language = language, defaultColor = onCodeSurface)
+    val highlighted = remember(code, language, onCodeSurface, codeSurface) {
+        if (AnsiTextParser.containsAnsi(code)) {
+            AnsiTextParser.toAnnotatedString(
+                input = code,
+                defaultForeground = onCodeSurface,
+                defaultBackground = codeSurface,
+            )
+        } else {
+            buildSyntaxHighlightedCode(code = code, language = language, defaultColor = onCodeSurface)
+        }
     }
 
     Surface(
@@ -208,7 +217,8 @@ private fun MarkdownCodeBlockCard(
                 TextButton(
                     onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText(language ?: "hermes-code", code))
+                        val plainCode = if (AnsiTextParser.containsAnsi(code)) AnsiTextParser.stripAnsi(code) else code
+                        cm?.setPrimaryClip(ClipData.newPlainText(language ?: "hermes-code", plainCode))
                         copied = true
                     },
                     modifier = Modifier.defaultMinSize(minHeight = 40.dp),
