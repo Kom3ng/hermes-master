@@ -43,7 +43,7 @@
     <string name="action_send">发送消息</string>
     <string name="action_stop">停止生成</string>
     <string name="action_slash_commands">斜杠命令</string>
-    <string name="action_attach">附加上下文</string>
+    <string name="action_attach">添加图片或文件</string>
     <string name="action_voice_or_mic">快速检查</string>
 
     <!-- Status Badges -->
@@ -364,4 +364,62 @@
     <string name="diagnostics_latency_ms">%1$d ms</string>
     <string name="diagnostics_code_label">状态码 %1$d</string>
     <string name="diagnostics_switch_mock">切换至 Demo Mock</string>
+
+    <!-- Chat Attachments -->
+    <string name="attach_menu_photos">图片与照片</string>
+    <string name="attach_menu_files">文件与文档</string>
+    <string name="attach_remove_a11y">移除附件 %1$s</string>
+    <string name="attach_preview_close">关闭预览</string>
+    <string name="attach_remote_loading">正在加载图片…</string>
+    <string name="attach_remote_unavailable">无法加载图片预览</string>
+    <string name="attach_error_max_count">单条消息最多可添加 %1$d 个附件。</string>
+    <string name="attach_error_read_failed">无法读取附件“%1$s”。</string>
+
+    <!-- Native Notifications -->
+    <string name="notify_channel_approvals_name">特权操作审批</string>
+    <string name="notify_channel_approvals_desc">Hermes 请求命令或权限审批时的高优先级提醒。</string>
+    <string name="notify_channel_turns_name">后台回复与异常</string>
+    <string name="notify_channel_turns_desc">应用处于后台时，回复完成或发生错误时提醒。</string>
+    <string name="notify_channel_inbox_name">定时任务收件箱</string>
+    <string name="notify_channel_inbox_desc">定时任务执行完毕并送达收件箱时提醒。</string>
+    <string name="notify_channel_keepalive_name">网关后台保活</string>
+    <string name="notify_channel_keepalive_desc">静默常驻通知，用于在后台维持远程网关 WebSocket 连接。</string>
+
+    <string name="notify_approval_title">需要批准 — %1$s</string>
+    <string name="notify_approval_fallback_body">请审查并批准操作：%1$s</string>
+    <string name="notify_turn_done_title">回复就绪 — %1$s</string>
+    <string name="notify_turn_done_fallback">消息已完成。</string>
+    <string name="notify_turn_error_title">本轮失败 — %1$s</string>
+    <string name="notify_turn_error_fallback">Hermes 在执行本轮对话时遇到错误。</string>
+    <string name="notify_inbox_title">定时任务结果 — %1$s</string>
+    <string name="notify_inbox_fallback">新的定时任务结果已送达收件箱。</string>
+    <string name="notify_keepalive_title">Hermes 网关连接</string>
+    <string name="notify_keepalive_connected">已连接至 %1$s</string>
+    <string name="notify_keepalive_reconnecting">正在保持与 %1$s 的连接…</string>
+    <string name="notify_keepalive_stop_action">停止保活</string>
+    <string name="notify_test_title">Hermes</string>
+    <string name="notify_test_body">通知工作正常。</string>
+
+    <!-- Notification Settings -->
+    <string name="settings_notifications_section">通知与后台保活</string>
+    <string name="settings_notifications_subtitle">审批请求、后台回复与定时任务结果的 Android 系统通知</string>
+    <string name="settings_notifications_permission_title">需要通知权限</string>
+    <string name="settings_notifications_permission_body">请授予 Android 通知权限，以便及时接收危险操作审批与后台回复提醒。</string>
+    <string name="settings_notifications_permission_grant">授予通知权限</string>
+    <string name="settings_notifications_permission_settings">系统设置</string>
+    <string name="settings_notifications_enable_all">启用通知</string>
+    <string name="settings_notifications_enable_all_desc">控制 Hermes 所有原生 Android 通知的总开关。</string>
+    <string name="settings_notifications_approvals">特权操作审批提醒</string>
+    <string name="settings_notifications_approvals_desc">当有命令等待你批准或拒绝时发送高优先级提醒。</string>
+    <string name="settings_notifications_turn_complete">回复就绪提醒</string>
+    <string name="settings_notifications_turn_complete_desc">应用切到后台时，Hermes 完成一轮回复后提醒。</string>
+    <string name="settings_notifications_turn_error">本轮失败提醒</string>
+    <string name="settings_notifications_turn_error_desc">后台对话回合异常失败时提醒。</string>
+    <string name="settings_notifications_inbox">定时任务结果提醒</string>
+    <string name="settings_notifications_inbox_desc">定时任务执行完毕并送达收件箱时提醒。</string>
+    <string name="settings_notifications_keepalive">后台保活连接</string>
+    <string name="settings_notifications_keepalive_desc">通过静默常驻通知在后台保持 WebSocket 连接，确保及时收到提醒。</string>
+    <string name="settings_notifications_test">发送测试通知</string>
+    <string name="settings_notifications_test_sent">已发送测试通知。</string>
+    <string name="settings_notifications_test_denied">系统通知权限未开启，请先授权。</string>
 </resources>

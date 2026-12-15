@@ -43,7 +43,7 @@
     <string name="action_send">Send prompt</string>
     <string name="action_stop">Stop streaming</string>
     <string name="action_slash_commands">Slash commands</string>
-    <string name="action_attach">Attach context</string>
+    <string name="action_attach">Attach photos or files</string>
     <string name="action_voice_or_mic">Quick inspect</string>
 
     <!-- Status Badges -->
@@ -364,4 +364,62 @@
     <string name="diagnostics_latency_ms">%1$d ms</string>
     <string name="diagnostics_code_label">Code %1$d</string>
     <string name="diagnostics_switch_mock">Switch to Demo Mock</string>
+
+    <!-- Chat Attachments -->
+    <string name="attach_menu_photos">Photos &amp; Images</string>
+    <string name="attach_menu_files">Files &amp; Documents</string>
+    <string name="attach_remove_a11y">Remove attachment %1$s</string>
+    <string name="attach_preview_close">Close preview</string>
+    <string name="attach_remote_loading">Loading image…</string>
+    <string name="attach_remote_unavailable">Preview unavailable</string>
+    <string name="attach_error_max_count">You can attach up to %1$d items per message.</string>
+    <string name="attach_error_read_failed">Unable to prepare attachment \"%1$s\".</string>
+
+    <!-- Native Notifications -->
+    <string name="notify_channel_approvals_name">Privileged Approvals</string>
+    <string name="notify_channel_approvals_desc">High-priority alerts when Hermes requests command or access approval.</string>
+    <string name="notify_channel_turns_name">Agent Replies &amp; Errors</string>
+    <string name="notify_channel_turns_desc">Alerts when Hermes completes a reply or encounters an error in the background.</string>
+    <string name="notify_channel_inbox_name">Scheduled Task Inbox</string>
+    <string name="notify_channel_inbox_desc">Notifications when scheduled cron tasks deliver new results.</string>
+    <string name="notify_channel_keepalive_name">Gateway Background Connection</string>
+    <string name="notify_channel_keepalive_desc">Silent persistent notification keeping the remote WebSocket connected in background.</string>
+
+    <string name="notify_approval_title">Approval needed — %1$s</string>
+    <string name="notify_approval_fallback_body">Review and approve command: %1$s</string>
+    <string name="notify_turn_done_title">Reply ready — %1$s</string>
+    <string name="notify_turn_done_fallback">Message complete.</string>
+    <string name="notify_turn_error_title">Turn failed — %1$s</string>
+    <string name="notify_turn_error_fallback">Hermes encountered an error during this turn.</string>
+    <string name="notify_inbox_title">Scheduled task — %1$s</string>
+    <string name="notify_inbox_fallback">New task result delivered to Inbox.</string>
+    <string name="notify_keepalive_title">Hermes Gateway</string>
+    <string name="notify_keepalive_connected">Connected to %1$s</string>
+    <string name="notify_keepalive_reconnecting">Maintaining connection to %1$s…</string>
+    <string name="notify_keepalive_stop_action">Stop</string>
+    <string name="notify_test_title">Hermes</string>
+    <string name="notify_test_body">Notifications are working cleanly.</string>
+
+    <!-- Notification Settings -->
+    <string name="settings_notifications_section">Notifications</string>
+    <string name="settings_notifications_subtitle">Device alerts for approvals, background replies, and scheduled inbox tasks</string>
+    <string name="settings_notifications_permission_title">Notification permission required</string>
+    <string name="settings_notifications_permission_body">Allow Android notifications to receive approval prompts and background reply alerts.</string>
+    <string name="settings_notifications_permission_grant">Grant permission</string>
+    <string name="settings_notifications_permission_settings">System settings</string>
+    <string name="settings_notifications_enable_all">Enable notifications</string>
+    <string name="settings_notifications_enable_all_desc">Master switch for all native Android notifications from Hermes.</string>
+    <string name="settings_notifications_approvals">Approval requests</string>
+    <string name="settings_notifications_approvals_desc">High-priority alert when a command awaits your verdict.</string>
+    <string name="settings_notifications_turn_complete">Reply ready</string>
+    <string name="settings_notifications_turn_complete_desc">Notify when Hermes finishes a reply while the app is in background.</string>
+    <string name="settings_notifications_turn_error">Turn errors</string>
+    <string name="settings_notifications_turn_error_desc">Notify when an active background turn fails.</string>
+    <string name="settings_notifications_inbox">Scheduled task inbox</string>
+    <string name="settings_notifications_inbox_desc">Notify when new cron results arrive in Inbox.</string>
+    <string name="settings_notifications_keepalive">Background keep-alive</string>
+    <string name="settings_notifications_keepalive_desc">Keep WebSocket connected silently with a status notification so background alerts arrive reliably.</string>
+    <string name="settings_notifications_test">Send test notification</string>
+    <string name="settings_notifications_test_sent">Test notification sent.</string>
+    <string name="settings_notifications_test_denied">Notification permission is disabled in Android settings.</string>
 </resources>

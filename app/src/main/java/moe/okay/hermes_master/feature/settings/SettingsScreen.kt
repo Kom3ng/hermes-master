@@ -1,6 +1,10 @@
 package moe.okay.hermes_master.feature.settings
 
+import android.Manifest
+import android.content.Intent
 import android.content.res.Resources
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -76,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
@@ -94,6 +99,7 @@ import moe.okay.hermes_master.core.model.GatewayAuthMode
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.HermesUserPreferences
 import moe.okay.hermes_master.core.model.NodeKind
+import moe.okay.hermes_master.core.model.NotificationPreferences
 import moe.okay.hermes_master.core.storage.CustomFontImportFailure
 import moe.okay.hermes_master.core.storage.CustomFontImportResult
 import moe.okay.hermes_master.core.storage.CustomFontStorage
@@ -138,6 +144,14 @@ fun SettingsRoute(
         onOpenDiagnostics = onOpenDiagnostics,
         onOpenGallery = onOpenGallery,
         onDismissBanner = settingsViewModel::dismissBanner,
+        onUpdateNotificationPrefs = { transform ->
+            settingsViewModel.updateNotificationPreferences(transform)
+            container.notificationCoordinator.refreshKeepAlive()
+        },
+        hasNotificationPermission = { container.notificationManager.hasNotificationPermission() },
+        onNotificationPermissionResult = { container.notificationCoordinator.refreshKeepAlive() },
+        onSendTestNotification = { container.notificationManager.sendTestNotification() },
+        onShowNotificationNotice = settingsViewModel::showNotificationNotice,
         modifier = modifier,
     )
 }
@@ -181,6 +195,11 @@ fun SettingsScreen(
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
     onUpdateApprovalMode: (ApprovalMode, String) -> Unit = { _, _ -> },
+    onUpdateNotificationPrefs: ((NotificationPreferences) -> NotificationPreferences) -> Unit = {},
+    hasNotificationPermission: () -> Boolean = { true },
+    onNotificationPermissionResult: () -> Unit = {},
+    onSendTestNotification: () -> Boolean = { true },
+    onShowNotificationNotice: (String, Boolean) -> Unit = { _, _ -> },
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val prefs = uiState.preferences
@@ -189,6 +208,33 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDeleteNode by remember { mutableStateOf<GatewayNodeConfig?>(null) }
+    var notificationPermissionGranted by remember { mutableStateOf(hasNotificationPermission()) }
+    var sendTestAfterPermissionGrant by remember { mutableStateOf(false) }
+
+    val testSentNotice = stringResource(R.string.settings_notifications_test_sent)
+    val testDeniedNotice = stringResource(R.string.settings_notifications_test_denied)
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val effective = granted && hasNotificationPermission()
+        notificationPermissionGranted = effective
+        onNotificationPermissionResult()
+        if (sendTestAfterPermissionGrant) {
+            sendTestAfterPermissionGrant = false
+            if (effective && onSendTestNotification()) {
+                onShowNotificationNotice(testSentNotice, false)
+            } else {
+                onShowNotificationNotice(testDeniedNotice, true)
+            }
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        notificationPermissionGranted = hasNotificationPermission()
+        onNotificationPermissionResult()
+        onPauseOrDispose { }
+    }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -448,6 +494,65 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+
+                item("notifications_section") {
+                    NotificationSettingsSection(
+                        prefs = prefs.notifications,
+                        permissionGranted = notificationPermissionGranted,
+                        onRequestPermission = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                sendTestAfterPermissionGrant = false
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    },
+                                )
+                            }
+                        },
+                        onOpenSystemNotificationSettings = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                },
+                            )
+                        },
+                        onUpdateNotificationPrefs = { transform ->
+                            val next = transform(prefs.notifications)
+                            val enablingSomething = next.enabled && (
+                                (!prefs.notifications.enabled) ||
+                                    (next.notifyApprovals && !prefs.notifications.notifyApprovals) ||
+                                    (next.notifyTurnComplete && !prefs.notifications.notifyTurnComplete) ||
+                                    (next.notifyTurnError && !prefs.notifications.notifyTurnError) ||
+                                    (next.notifyInbox && !prefs.notifications.notifyInbox) ||
+                                    (next.backgroundKeepAlive && !prefs.notifications.backgroundKeepAlive)
+                                )
+                            if (enablingSomething &&
+                                !notificationPermissionGranted &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            ) {
+                                sendTestAfterPermissionGrant = false
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            onUpdateNotificationPrefs(transform)
+                        },
+                        onTestNotification = {
+                            if (notificationPermissionGranted) {
+                                if (onSendTestNotification()) {
+                                    onShowNotificationNotice(testSentNotice, false)
+                                } else {
+                                    onShowNotificationNotice(testDeniedNotice, true)
+                                }
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                sendTestAfterPermissionGrant = true
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onShowNotificationNotice(testDeniedNotice, true)
+                            }
+                        },
+                    )
                 }
 
                 item("appearance_section") {
@@ -1306,6 +1411,224 @@ private fun CodeTypographySettingsSection(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotificationSettingsSection(
+    prefs: NotificationPreferences,
+    permissionGranted: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenSystemNotificationSettings: () -> Unit,
+    onUpdateNotificationPrefs: ((NotificationPreferences) -> NotificationPreferences) -> Unit,
+    onTestNotification: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider()
+        Text(
+            text = stringResource(R.string.settings_notifications_section),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = stringResource(R.string.settings_notifications_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (!permissionGranted) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = HermesIcons.NotificationsOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_notifications_permission_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_notifications_permission_body),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = onRequestPermission,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_notifications_permission_grant),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenSystemNotificationSettings,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_notifications_permission_settings),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_enable_all),
+                    description = stringResource(R.string.settings_notifications_enable_all_desc),
+                    checked = prefs.enabled,
+                    enabled = true,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(enabled = checked) }
+                    },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_approvals),
+                    description = stringResource(R.string.settings_notifications_approvals_desc),
+                    checked = prefs.notifyApprovals,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(notifyApprovals = checked) }
+                    },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_turn_complete),
+                    description = stringResource(R.string.settings_notifications_turn_complete_desc),
+                    checked = prefs.notifyTurnComplete,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(notifyTurnComplete = checked) }
+                    },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_turn_error),
+                    description = stringResource(R.string.settings_notifications_turn_error_desc),
+                    checked = prefs.notifyTurnError,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(notifyTurnError = checked) }
+                    },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_inbox),
+                    description = stringResource(R.string.settings_notifications_inbox_desc),
+                    checked = prefs.notifyInbox,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(notifyInbox = checked) }
+                    },
+                )
+                NotificationSwitchRow(
+                    title = stringResource(R.string.settings_notifications_keepalive),
+                    description = stringResource(R.string.settings_notifications_keepalive_desc),
+                    checked = prefs.backgroundKeepAlive,
+                    enabled = prefs.enabled,
+                    onCheckedChange = { checked ->
+                        onUpdateNotificationPrefs { it.copy(backgroundKeepAlive = checked) }
+                    },
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = onTestNotification,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
+        ) {
+            Icon(imageVector = HermesIcons.NotificationsActive, contentDescription = null)
+            Text(
+                text = stringResource(R.string.settings_notifications_test),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                },
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = null,
+        )
     }
 }
 

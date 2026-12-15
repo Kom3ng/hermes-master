@@ -6,8 +6,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -15,6 +18,8 @@ import moe.okay.hermes_master.core.model.ApprovalChoice
 import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalPath
 import moe.okay.hermes_master.core.model.ApprovalStatus
+import moe.okay.hermes_master.core.model.AttachmentKind
+import moe.okay.hermes_master.core.model.ChatAttachment
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
@@ -23,6 +28,7 @@ import moe.okay.hermes_master.core.model.CronJob
 import moe.okay.hermes_master.core.model.DiagnosticStep
 import moe.okay.hermes_master.core.model.DiagnosticStepStatus
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.HermesNotificationEvent
 import moe.okay.hermes_master.core.model.HostTerminalMeta
 import moe.okay.hermes_master.core.model.InboxItem
 import moe.okay.hermes_master.core.model.McpServerInfo
@@ -32,6 +38,7 @@ import moe.okay.hermes_master.core.model.MemoryDocument
 import moe.okay.hermes_master.core.model.MemoryKind
 import moe.okay.hermes_master.core.model.MemoryOverview
 import moe.okay.hermes_master.core.model.MessageStatus
+import moe.okay.hermes_master.core.model.OutgoingAttachmentPayload
 import moe.okay.hermes_master.core.model.PendingApproval
 import moe.okay.hermes_master.core.model.SessionSummary
 import moe.okay.hermes_master.core.model.SkillItem
@@ -116,6 +123,9 @@ class MockHermesClient(
     private val _slashCommands = MutableStateFlow(seedSlashCommands())
     override val slashCommands: StateFlow<List<SlashCommandItem>> = _slashCommands.asStateFlow()
 
+    private val _notificationEvents = MutableSharedFlow<HermesNotificationEvent>(extraBufferCapacity = 32)
+    override val notificationEvents: SharedFlow<HermesNotificationEvent> = _notificationEvents.asSharedFlow()
+
     private val activeTurnJobs = ConcurrentHashMap<String, Job>()
     private val pendingVerdicts = ConcurrentHashMap<String, CompletableDeferred<ApprovalChoice>>()
     private var simulatedPtyUnavailable = false
@@ -198,13 +208,38 @@ class MockHermesClient(
         return Result.success(Unit)
     }
 
-    override suspend fun sendPrompt(sessionId: String, text: String): Result<Unit> {
+    override suspend fun sendPrompt(
+        sessionId: String,
+        text: String,
+        attachments: List<OutgoingAttachmentPayload>,
+    ): Result<Unit> {
         activeTurnJobs[sessionId]?.cancel()
+        val chatAttachments = attachments.map { payload ->
+            ChatAttachment(
+                id = payload.id,
+                displayName = payload.displayName,
+                mimeType = payload.mimeType,
+                kind = payload.kind,
+                sizeBytes = payload.bytes.size.toLong(),
+                localUri = payload.localUri,
+                remotePath = if (payload.kind == AttachmentKind.IMAGE) {
+                    "/mock/images/${payload.displayName}"
+                } else {
+                    "attachments/${payload.displayName}"
+                },
+                refText = if (payload.kind == AttachmentKind.FILE) {
+                    "@file:attachments/${payload.displayName}"
+                } else {
+                    null
+                },
+            )
+        }
         val userMessage = ChatMessage(
             id = "u-${UUID.randomUUID()}",
             sessionId = sessionId,
             role = ChatRole.USER,
             content = text,
+            attachments = chatAttachments,
             status = MessageStatus.COMPLETE,
             createdAtEpochMs = nowMs(),
         )
@@ -311,9 +346,11 @@ class MockHermesClient(
                         smartDenied = isSmartDenied,
                     )
                     _pendingApprovals.update { it + approval }
+                    _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalRequested(approval))
 
                     val verdict = verdictDeferred.await()
                     _pendingApprovals.update { list -> list.filterNot { it.key == approvalKey } }
+                    _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalResolved(approvalKey))
 
                     if (verdict == ApprovalChoice.DENY) {
                         updateAssistant(sessionId, assistantId) { msg ->
@@ -361,7 +398,7 @@ class MockHermesClient(
                 }
             }
 
-            val markdownChunks = buildMockMarkdownChunks(text)
+            val markdownChunks = buildMockMarkdownChunks(text, chatAttachments)
             for (chunk in markdownChunks) {
                 if (stepDelayMs > 0) delay(stepDelayMs)
                 updateAssistant(sessionId, assistantId) { msg ->
@@ -369,32 +406,48 @@ class MockHermesClient(
                 }
             }
 
+            val finalContent = markdownChunks.joinToString("")
             updateAssistant(sessionId, assistantId) { msg ->
                 msg.copy(
                     status = MessageStatus.COMPLETE,
                     usage = TokenUsage(inputTokens = 640, outputTokens = 185, reasoningTokens = 92),
                 )
             }
+            val sessionTitle = _sessions.value.firstOrNull { it.sessionId == sessionId }?.title ?: "Hermes"
+            val previewSource = text.trim().ifBlank {
+                chatAttachments.joinToString(", ") { it.displayName }
+            }
             _sessions.update { list ->
                 val updated = list.map {
                     if (it.sessionId == sessionId) {
-                        it.copy(running = false, lastPreview = text.take(48), updatedAtEpochMs = nowMs())
+                        it.copy(running = false, lastPreview = previewSource.take(48), updatedAtEpochMs = nowMs())
                     } else {
                         it
                     }
                 }
                 SessionOrdering.sortForDisplay(updated)
             }
+            _notificationEvents.tryEmit(
+                HermesNotificationEvent.TurnCompleted(
+                    sessionId = sessionId,
+                    sessionTitle = sessionTitle,
+                    replyPreview = finalContent,
+                ),
+            )
         }
         activeTurnJobs[sessionId] = job
         return Result.success(Unit)
     }
+
+    override suspend fun fetchRemoteMediaBytes(remotePath: String): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("Mock remote media fetch not available for $remotePath"))
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> {
         activeTurnJobs.remove(sessionId)?.cancel()
         val cancelledApprovals = _pendingApprovals.value.filter { it.sessionId == sessionId }.map { it.key }.toSet()
         cancelledApprovals.forEach { key ->
             pendingVerdicts.remove(key)?.complete(ApprovalChoice.DENY)
+            _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalResolved(key))
         }
         _pendingApprovals.update { list -> list.filterNot { it.sessionId == sessionId } }
         _sessions.update { list ->
@@ -454,6 +507,7 @@ class MockHermesClient(
         _pendingApprovals.update { list ->
             list.map { if (it.key == approvalKey) it.copy(status = ApprovalStatus.RESOLVED) else it }
         }
+        _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalResolved(approvalKey))
         deferred.complete(choice)
         return Result.success(Unit)
     }
@@ -609,8 +663,22 @@ class MockHermesClient(
     override suspend fun refreshCronJobs(): Result<List<CronJob>> = Result.success(_cronJobs.value)
 
     override suspend fun triggerCronJob(jobId: String): Result<Unit> {
+        val job = _cronJobs.value.firstOrNull { it.id == jobId }
         _cronJobs.update { list ->
             list.map { if (it.id == jobId) it.copy(lastRunSummary = "Triggered from Android") else it }
+        }
+        if (job != null) {
+            val newItem = InboxItem(
+                sessionId = "inbox-${job.id}-${nowMs()}",
+                jobId = job.id,
+                jobName = job.name,
+                deliveredAt = "Just now",
+                preview = "Triggered run completed successfully.",
+                unread = true,
+                running = false,
+            )
+            _inboxItems.update { listOf(newItem) + it }
+            _notificationEvents.tryEmit(HermesNotificationEvent.InboxArrived(newItem))
         }
         return Result.success(Unit)
     }
@@ -824,11 +892,23 @@ class MockHermesClient(
         return listOf("rm ", "sudo", "deploy", "delete", "drop ", "migrate", "/danger").any { it in lower }
     }
 
-    private fun buildMockMarkdownChunks(prompt: String): List<String> = listOf(
-        "Completed analysis for **${prompt.trim().take(60)}**.\n\n",
-        "| Check | Scope | Result |\n|---|---|---|\n| Gateway | `/api/ws` | Ready |\n| Storage | Tink AEAD | Verified |\n\n",
-        "```kotlin\nval status = gateway.probeHealth(profile = \"default\")\nprintln(status.displayVersion)\n```\n",
-    )
+    private fun buildMockMarkdownChunks(
+        prompt: String,
+        attachments: List<ChatAttachment> = emptyList(),
+    ): List<String> {
+        val attachmentNote = if (attachments.isNotEmpty()) {
+            val labels = attachments.joinToString(", ") { "`${it.displayName}`" }
+            "Received ${attachments.size} attachment(s): $labels.\n\n"
+        } else {
+            ""
+        }
+        val title = prompt.trim().ifBlank { attachments.firstOrNull()?.displayName ?: "request" }.take(60)
+        return listOf(
+            "${attachmentNote}Completed analysis for **$title**.\n\n",
+            "| Check | Scope | Result |\n|---|---|---|\n| Gateway | `/api/ws` | Ready |\n| Storage | Tink AEAD | Verified |\n\n",
+            "```kotlin\nval status = gateway.probeHealth(profile = \"default\")\nprintln(status.displayVersion)\n```\n",
+        )
+    }
 
     companion object {
         private fun seedSessions(now: Long): List<SessionSummary> = listOf(

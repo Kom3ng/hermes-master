@@ -1,5 +1,9 @@
 package moe.okay.hermes_master.feature.chat
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -29,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -73,7 +78,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,14 +104,20 @@ import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
+import moe.okay.hermes_master.core.model.ChatAttachment
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
+import moe.okay.hermes_master.core.model.ComposerAttachment
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.MessageStatus
+import moe.okay.hermes_master.core.model.OutgoingAttachmentPayload
+import moe.okay.hermes_master.core.storage.AttachmentReader
 import moe.okay.hermes_master.feature.chat.components.ApprovalInspectorPane
 import moe.okay.hermes_master.feature.chat.components.ApprovalPolicyPanel
 import moe.okay.hermes_master.feature.chat.components.ChatComposerBar
 import moe.okay.hermes_master.feature.chat.components.ChatMarkdownView
+import moe.okay.hermes_master.feature.chat.components.ImagePreviewDialog
+import moe.okay.hermes_master.feature.chat.components.MessageAttachmentsStrip
 import moe.okay.hermes_master.feature.chat.components.NodeSwitcherSection
 import moe.okay.hermes_master.feature.chat.components.SessionListPane
 import moe.okay.hermes_master.feature.chat.components.ThinkingSectionCard
@@ -153,6 +166,12 @@ fun ChatRoute(
         onApprovalDecision = chatViewModel::respondApproval,
         onToggleSessionYolo = { enabled, notice -> chatViewModel.setSessionYolo(enabled, notice) },
         onSelectApprovalMode = { mode, notice -> chatViewModel.setApprovalMode(mode, notice) },
+        onAddAttachments = chatViewModel::addAttachments,
+        onRemoveAttachment = chatViewModel::removeAttachment,
+        onReportAttachmentError = chatViewModel::reportAttachmentError,
+        onSetUploadingAttachments = chatViewModel::setUploadingAttachments,
+        onSendWithPayloads = chatViewModel::sendPromptWithPayloads,
+        onLoadRemoteMedia = chatViewModel::loadRemoteMediaBytes,
         onOpenSettings = onOpenSettings,
         onOpenDiagnostics = { onOpenDiagnostics(uiState.activeNode?.id) },
         modifier = modifier,
@@ -183,6 +202,15 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     onToggleSessionYolo: (Boolean, String) -> Unit = { _, _ -> },
     onSelectApprovalMode: (ApprovalMode, String) -> Unit = { _, _ -> },
+    onAddAttachments: (List<ComposerAttachment>, String) -> Unit = { _, _ -> },
+    onRemoveAttachment: (String) -> Unit = {},
+    onReportAttachmentError: (String) -> Unit = {},
+    onSetUploadingAttachments: (Boolean) -> Unit = {},
+    onSendWithPayloads: (String, List<OutgoingAttachmentPayload>, () -> Unit) -> Unit = { prompt, _, clear ->
+        clear()
+        onSendPrompt(prompt)
+    },
+    onLoadRemoteMedia: suspend (String) -> ByteArray? = { null },
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
@@ -191,6 +219,8 @@ fun ChatScreen(
     val isMedium = !isExpanded && widthClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
     val isCompact = !isExpanded && !isMedium
 
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val composerState = rememberTextFieldState()
     LaunchedEffect(composerState) {
         snapshotFlow { composerState.text.toString() }
@@ -203,6 +233,43 @@ fun ChatScreen(
     var showApprovalPolicySheet by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    val handlePickedUris: (List<android.net.Uri>) -> Unit = { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val maxReachedMsg = resources.getString(
+                    R.string.attach_error_max_count,
+                    AttachmentReader.MAX_ATTACHMENTS_PER_MESSAGE,
+                )
+                val inspected = mutableListOf<ComposerAttachment>()
+                var firstError: String? = null
+                for (uri in uris) {
+                    val result = AttachmentReader.inspectUri(context, uri)
+                    result.onSuccess { inspected.add(it) }
+                        .onFailure { err ->
+                            if (firstError == null) {
+                                firstError = err.message
+                            }
+                        }
+                }
+                if (inspected.isNotEmpty()) {
+                    onAddAttachments(inspected, maxReachedMsg)
+                }
+                if (firstError != null) {
+                    onReportAttachmentError(firstError)
+                }
+            }
+        }
+    }
+
+    val pickImagesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(AttachmentReader.MAX_ATTACHMENTS_PER_MESSAGE),
+        onResult = handlePickedUris,
+    )
+    val pickFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = handlePickedUris,
+    )
 
     val yoloOnNotice = stringResource(R.string.approval_policy_notice_session_yolo_on)
     val yoloOffNotice = stringResource(R.string.approval_policy_notice_session_yolo_off)
@@ -241,10 +308,45 @@ fun ChatScreen(
             onToggleSlashPalette = onToggleSlashPalette,
             onDismissSlashPalette = onDismissSlashPalette,
             onDismissNotice = onDismissNotice,
-            onSendPrompt = onSendPrompt,
+            onSendPrompt = { prompt ->
+                val pending = uiState.pendingAttachments
+                if (pending.isEmpty()) {
+                    onSendPrompt(prompt)
+                } else {
+                    scope.launch {
+                        onSetUploadingAttachments(true)
+                        val payloads = mutableListOf<OutgoingAttachmentPayload>()
+                        for (item in pending) {
+                            val res = AttachmentReader.readPayload(context, item)
+                            if (res.isFailure) {
+                                onSetUploadingAttachments(false)
+                                onReportAttachmentError(
+                                    res.exceptionOrNull()?.message
+                                        ?: resources.getString(R.string.attach_error_read_failed, item.displayName),
+                                )
+                                return@launch
+                            }
+                            payloads.add(res.getOrThrow())
+                        }
+                        onSendWithPayloads(prompt, payloads) {
+                            composerState.setTextAndPlaceCursorAtEnd("")
+                        }
+                    }
+                }
+            },
             onSteerTurn = onSteerTurn,
             onStopStreaming = onStopStreaming,
             onApprovalDecision = onApprovalDecision,
+            onPickImages = {
+                pickImagesLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onPickFiles = {
+                pickFilesLauncher.launch(arrayOf("*/*"))
+            },
+            onRemoveAttachment = onRemoveAttachment,
+            onLoadRemoteMedia = onLoadRemoteMedia,
         )
     }
 
@@ -491,9 +593,14 @@ private fun ChatDetailScaffold(
     onSteerTurn: (String) -> Unit,
     onStopStreaming: () -> Unit,
     onApprovalDecision: (String, HermesApprovalDecision) -> Unit,
+    onPickImages: () -> Unit = {},
+    onPickFiles: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onLoadRemoteMedia: suspend (String) -> ByteArray? = { null },
     showDebugFeatures: Boolean = BuildConfig.DEBUG,
 ) {
     val listState = rememberLazyListState()
+    var previewImage by remember { mutableStateOf<Pair<ChatAttachment, Bitmap?>?>(null) }
     val showInlineStatusInTitle = showDrawerMenu || LocalDensity.current.fontScale >= 1.35f
     val isNearBottom by remember(listState) {
         derivedStateOf {
@@ -716,6 +823,11 @@ private fun ChatDetailScaffold(
                         onSend = onSendPrompt,
                         onSteer = onSteerTurn,
                         onStop = onStopStreaming,
+                        pendingAttachments = uiState.pendingAttachments,
+                        isUploadingAttachments = uiState.isUploadingAttachments,
+                        onPickImages = onPickImages,
+                        onPickFiles = onPickFiles,
+                        onRemoveAttachment = onRemoveAttachment,
                     )
                 }
             }
@@ -827,6 +939,10 @@ private fun ChatDetailScaffold(
                             ChatMessagesList(
                                 messages = uiState.messages,
                                 listState = listState,
+                                onLoadRemoteMedia = onLoadRemoteMedia,
+                                onImageClick = { attachment, bitmap ->
+                                    previewImage = attachment to bitmap
+                                },
                             )
                         }
 
@@ -927,6 +1043,14 @@ private fun ChatDetailScaffold(
             }
         }
     }
+
+    previewImage?.let { (attachment, bitmap) ->
+        ImagePreviewDialog(
+            attachment = attachment,
+            initialBitmap = bitmap,
+            onDismiss = { previewImage = null },
+        )
+    }
 }
 
 @Composable
@@ -990,6 +1114,8 @@ private fun ApprovalPolicyTopBarButton(
 private fun ChatMessagesList(
     messages: List<ChatMessage>,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    onLoadRemoteMedia: suspend (String) -> ByteArray?,
+    onImageClick: (ChatAttachment, Bitmap?) -> Unit,
 ) {
     LazyColumn(
         state = listState,
@@ -998,7 +1124,11 @@ private fun ChatMessagesList(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(messages, key = { it.id }) { msg ->
-            ChatMessageBubble(message = msg)
+            ChatMessageBubble(
+                message = msg,
+                onLoadRemoteMedia = onLoadRemoteMedia,
+                onImageClick = onImageClick,
+            )
         }
         item(key = "__chat_bottom_anchor__") {
             Spacer(modifier = Modifier.height(1.dp))
@@ -1007,7 +1137,11 @@ private fun ChatMessagesList(
 }
 
 @Composable
-private fun ChatMessageBubble(message: ChatMessage) {
+private fun ChatMessageBubble(
+    message: ChatMessage,
+    onLoadRemoteMedia: suspend (String) -> ByteArray?,
+    onImageClick: (ChatAttachment, Bitmap?) -> Unit,
+) {
     val isUser = message.role == ChatRole.USER
     val isSystem = message.role == ChatRole.SYSTEM
 
@@ -1132,6 +1266,14 @@ private fun ChatMessageBubble(message: ChatMessage) {
                     key("${message.id}:${step.toolId}:$index") {
                         ToolCallStepCard(step = step)
                     }
+                }
+
+                if (message.attachments.isNotEmpty()) {
+                    MessageAttachmentsStrip(
+                        attachments = message.attachments,
+                        onLoadRemoteMedia = onLoadRemoteMedia,
+                        onImageClick = onImageClick,
+                    )
                 }
 
                 if (message.content.isNotBlank()) {

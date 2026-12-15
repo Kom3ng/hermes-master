@@ -9,5 +9,7 @@ class HermesApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.notificationCoordinator.start()
+        registerActivityLifecycleCallbacks(container.notificationCoordinator)
     }
 }

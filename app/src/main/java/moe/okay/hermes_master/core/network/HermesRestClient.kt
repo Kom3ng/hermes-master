@@ -1,6 +1,7 @@
 package moe.okay.hermes_master.core.network
 
 import java.io.IOException
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -122,6 +123,29 @@ class HermesRestClient(
         ).mapSuccess { obj ->
             obj.str("ticket") ?: throw IOException("Missing ticket field in /api/auth/ws-ticket response")
         }
+
+    suspend fun getMediaDataUrl(
+        node: GatewayNodeConfig,
+        secret: GatewayNodeSecret?,
+        remotePath: String,
+        profile: String? = null,
+    ): RestResult<ByteArray> = executeJsonObject(
+        node = node,
+        secret = secret,
+        method = "GET",
+        apiPath = "api/media",
+        profile = profile,
+        extraQuery = mapOf("path" to remotePath),
+        authenticated = true,
+    ).mapSuccess { obj ->
+        val dataUrl = obj.str("data_url")?.trim().orEmpty()
+        val base64Part = dataUrl.substringAfter(";base64,", missingDelimiterValue = "")
+            .replace(Regex("\\s+"), "")
+        if (base64Part.isEmpty()) {
+            throw IOException("Missing base64 data_url from /api/media")
+        }
+        Base64.getDecoder().decode(base64Part)
+    }
 
     suspend fun mintHostTerminalTicket(
         node: GatewayNodeConfig,

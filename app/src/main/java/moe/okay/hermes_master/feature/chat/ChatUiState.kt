@@ -7,6 +7,7 @@ import moe.okay.hermes_master.core.model.ApprovalChoice
 import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ComposerAttachment
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.MessageStatus
@@ -32,6 +33,8 @@ data class ChatUiState(
     val slashSuggestions: List<SlashCommandItem> = emptyList(),
     val showSlashPalette: Boolean = false,
     val isStreaming: Boolean = false,
+    val pendingAttachments: List<ComposerAttachment> = emptyList(),
+    val isUploadingAttachments: Boolean = false,
     val slashOutputNotice: String? = null,
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),

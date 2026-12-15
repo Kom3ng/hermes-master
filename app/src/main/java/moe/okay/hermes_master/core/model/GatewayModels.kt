@@ -73,6 +73,7 @@ data class HermesUserPreferences(
     val activeProfile: String = "default",
     val nodes: List<GatewayNodeConfig> = defaultGatewayNodes(includeMock = BuildConfig.DEBUG),
     val lastActiveSessionIds: Map<String, String> = emptyMap(),
+    val notifications: NotificationPreferences = NotificationPreferences(),
 ) {
     val activeNode: GatewayNodeConfig?
         get() = nodes.firstOrNull { it.id == activeNodeId } ?: nodes.firstOrNull()

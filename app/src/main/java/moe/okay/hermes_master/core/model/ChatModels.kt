@@ -77,6 +77,7 @@ data class ChatMessage(
     val content: String,
     val reasoningText: String = "",
     val toolCalls: List<ToolCallStep> = emptyList(),
+    val attachments: List<ChatAttachment> = emptyList(),
     val status: MessageStatus = MessageStatus.COMPLETE,
     val usage: TokenUsage? = null,
     val statusNote: String? = null,

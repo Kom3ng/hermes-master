@@ -12,11 +12,14 @@ import kotlinx.coroutines.launch
 import moe.okay.hermes_master.core.designsystem.components.HermesApprovalDecision
 import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ComposerAttachment
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.HermesUserPreferences
+import moe.okay.hermes_master.core.model.OutgoingAttachmentPayload
 import moe.okay.hermes_master.core.model.PendingApproval
 import moe.okay.hermes_master.core.model.SessionSummary
 import moe.okay.hermes_master.core.model.SlashCommandItem
+import moe.okay.hermes_master.core.storage.AttachmentReader
 import moe.okay.hermes_master.data.hermes.HermesRepository
 import moe.okay.hermes_master.data.hermes.SessionOrdering
 
@@ -39,6 +42,8 @@ private data class LocalChatControls(
     val mutatingSessionIds: Set<String> = emptySet(),
     val interruptingSessionIds: Set<String> = emptySet(),
     val isUpdatingApprovalPolicy: Boolean = false,
+    val pendingAttachments: List<ComposerAttachment> = emptyList(),
+    val isUploadingAttachments: Boolean = false,
 )
 
 class ChatViewModel(
@@ -121,6 +126,8 @@ class ChatViewModel(
             slashSuggestions = suggestions,
             showSlashPalette = local.showSlashPalette,
             isStreaming = messages.hasStreamingTurn() || activeSession?.running == true,
+            pendingAttachments = local.pendingAttachments,
+            isUploadingAttachments = local.isUploadingAttachments,
             slashOutputNotice = local.slashOutputNotice,
             errorBanner = local.errorBanner,
             submittingApprovalKeys = local.submittingApprovalKeys,
@@ -265,6 +272,94 @@ class ChatViewModel(
 
     fun dismissNotice() {
         localControls.update { it.copy(slashOutputNotice = null, errorBanner = null) }
+    }
+
+    fun addAttachments(items: List<ComposerAttachment>, maxReachedError: String) {
+        if (items.isEmpty()) return
+        localControls.update { state ->
+            val existingUris = state.pendingAttachments.mapTo(HashSet()) { it.uriString }
+            val merged = state.pendingAttachments.toMutableList()
+            var hitCap = false
+            for (item in items) {
+                if (item.uriString in existingUris) continue
+                if (merged.size >= AttachmentReader.MAX_ATTACHMENTS_PER_MESSAGE) {
+                    hitCap = true
+                    break
+                }
+                existingUris.add(item.uriString)
+                merged.add(item)
+            }
+            state.copy(
+                pendingAttachments = merged,
+                errorBanner = if (hitCap) maxReachedError else state.errorBanner,
+            )
+        }
+    }
+
+    fun removeAttachment(attachmentId: String) {
+        localControls.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.filterNot { it.id == attachmentId })
+        }
+    }
+
+    fun reportAttachmentError(message: String) {
+        localControls.update { it.copy(errorBanner = message) }
+    }
+
+    suspend fun loadRemoteMediaBytes(remotePath: String): ByteArray? =
+        repository.activeClient.value.fetchRemoteMediaBytes(remotePath).getOrNull()
+
+    fun sendPromptWithPayloads(
+        rawText: String,
+        payloads: List<OutgoingAttachmentPayload>,
+        onSentSuccess: () -> Unit = {},
+    ) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty() && payloads.isEmpty()) return
+
+        localControls.update {
+            it.copy(
+                showSlashPalette = false,
+                errorBanner = null,
+                isUploadingAttachments = payloads.isNotEmpty(),
+            )
+        }
+        viewModelScope.launch {
+            val client = repository.activeClient.value
+            val sessionId = uiState.value.activeSessionId
+                ?: client.createSession().getOrElse { err ->
+                    localControls.update {
+                        it.copy(
+                            isUploadingAttachments = false,
+                            errorBanner = err.message ?: "Unable to start session",
+                        )
+                    }
+                    return@launch
+                }.sessionId
+
+            client.sendPrompt(sessionId, trimmed, payloads)
+                .onSuccess {
+                    localControls.update {
+                        it.copy(
+                            pendingAttachments = emptyList(),
+                            isUploadingAttachments = false,
+                        )
+                    }
+                    onSentSuccess()
+                }
+                .onFailure { err ->
+                    localControls.update {
+                        it.copy(
+                            isUploadingAttachments = false,
+                            errorBanner = err.message ?: "Failed to send prompt",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun setUploadingAttachments(uploading: Boolean) {
+        localControls.update { it.copy(isUploadingAttachments = uploading) }
     }
 
     fun sendOrDispatch(rawText: String) {

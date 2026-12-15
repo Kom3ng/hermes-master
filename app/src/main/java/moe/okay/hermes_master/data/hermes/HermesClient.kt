@@ -1,5 +1,6 @@
 package moe.okay.hermes_master.data.hermes
 
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import moe.okay.hermes_master.core.model.ApprovalChoice
 import moe.okay.hermes_master.core.model.ApprovalMode
@@ -8,11 +9,13 @@ import moe.okay.hermes_master.core.model.ConnectionDiagnostics
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.CronJob
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.HermesNotificationEvent
 import moe.okay.hermes_master.core.model.HostTerminalMeta
 import moe.okay.hermes_master.core.model.InboxItem
 import moe.okay.hermes_master.core.model.McpServerInfo
 import moe.okay.hermes_master.core.model.MemoryKind
 import moe.okay.hermes_master.core.model.MemoryOverview
+import moe.okay.hermes_master.core.model.OutgoingAttachmentPayload
 import moe.okay.hermes_master.core.model.PendingApproval
 import moe.okay.hermes_master.core.model.SessionSummary
 import moe.okay.hermes_master.core.model.SkillItem
@@ -41,6 +44,7 @@ interface HermesClient {
     val terminalMeta: StateFlow<HostTerminalMeta?>
     val terminalProcesses: StateFlow<List<TerminalProcessEntry>>
     val slashCommands: StateFlow<List<SlashCommandItem>>
+    val notificationEvents: SharedFlow<HermesNotificationEvent>
 
     suspend fun connect(node: GatewayNodeConfig, profile: String)
     suspend fun disconnect()
@@ -50,7 +54,12 @@ interface HermesClient {
     suspend fun openSession(sessionId: String): Result<SessionSummary>
     suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary>
     suspend fun deleteSession(sessionId: String): Result<Unit>
-    suspend fun sendPrompt(sessionId: String, text: String): Result<Unit>
+    suspend fun sendPrompt(
+        sessionId: String,
+        text: String,
+        attachments: List<OutgoingAttachmentPayload> = emptyList(),
+    ): Result<Unit>
+    suspend fun fetchRemoteMediaBytes(remotePath: String): Result<ByteArray>
     suspend fun interruptSession(sessionId: String): Result<Unit>
     suspend fun steerSession(sessionId: String, text: String): Result<Unit>
     suspend fun respondApproval(approvalKey: String, choice: ApprovalChoice, reason: String? = null): Result<Unit>

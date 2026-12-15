@@ -21,6 +21,7 @@ import moe.okay.hermes_master.core.model.GatewayNodeConfig
 import moe.okay.hermes_master.core.model.GatewayNodeSecret
 import moe.okay.hermes_master.core.model.HermesUserPreferences
 import moe.okay.hermes_master.core.model.NodeKind
+import moe.okay.hermes_master.core.model.NotificationPreferences
 import moe.okay.hermes_master.core.network.HermesUrlResolver
 import moe.okay.hermes_master.data.hermes.HermesRepository
 
@@ -266,5 +267,21 @@ class SettingsViewModel(
 
     fun dismissBanner() {
         localState.update { it.copy(errorBanner = null, noticeBanner = null) }
+    }
+
+    fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences) {
+        viewModelScope.launch {
+            repository.preferencesStore.updateNotificationPreferences(transform)
+        }
+    }
+
+    fun showNotificationNotice(message: String, isError: Boolean = false) {
+        localState.update {
+            if (isError) {
+                it.copy(errorBanner = message, noticeBanner = null)
+            } else {
+                it.copy(noticeBanner = message, errorBanner = null)
+            }
+        }
     }
 }

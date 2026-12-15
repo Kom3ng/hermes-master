@@ -3,6 +3,7 @@ package moe.okay.hermes_master.data.hermes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -11,8 +12,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -20,6 +24,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -27,8 +32,12 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import moe.okay.hermes_master.core.model.ApprovalChoice
 import moe.okay.hermes_master.core.model.ApprovalMode
+import moe.okay.hermes_master.core.model.ApprovalStatus
+import moe.okay.hermes_master.core.model.AttachmentKind
+import moe.okay.hermes_master.core.model.ChatAttachment
 import moe.okay.hermes_master.core.model.ChatMessage
 import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ConnectionDiagnostics
@@ -38,6 +47,7 @@ import moe.okay.hermes_master.core.model.DiagnosticStep
 import moe.okay.hermes_master.core.model.DiagnosticStepStatus
 import moe.okay.hermes_master.core.model.GatewayErrorCodes
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
+import moe.okay.hermes_master.core.model.HermesNotificationEvent
 import moe.okay.hermes_master.core.model.HostTerminalMeta
 import moe.okay.hermes_master.core.model.InboundFrame
 import moe.okay.hermes_master.core.model.InboxItem
@@ -45,7 +55,9 @@ import moe.okay.hermes_master.core.model.McpServerInfo
 import moe.okay.hermes_master.core.model.MemoryKind
 import moe.okay.hermes_master.core.model.MemoryOverview
 import moe.okay.hermes_master.core.model.MessageStatus
+import moe.okay.hermes_master.core.model.OutgoingAttachmentPayload
 import moe.okay.hermes_master.core.model.PendingApproval
+import moe.okay.hermes_master.core.model.parseHistoryAttachmentsAndText
 import moe.okay.hermes_master.core.model.SessionSummary
 import moe.okay.hermes_master.core.model.SkillItem
 import moe.okay.hermes_master.core.model.SlashCommandItem
@@ -94,7 +106,12 @@ class RealHermesClient(
         heartbeatIntervalMs = heartbeatIntervalMs,
         onInteractiveServerRequest = { request ->
             if (request.method == "approval") {
-                approvalStateMachine.onServerApprovalRequest(request) != null
+                val beforeKeys = activeApprovalKeys()
+                val added = approvalStateMachine.onServerApprovalRequest(request)
+                if (added != null && added.key !in beforeKeys) {
+                    _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalRequested(added))
+                }
+                added != null
             } else {
                 false
             }
@@ -148,11 +165,18 @@ class RealHermesClient(
     private val _slashCommands = MutableStateFlow<List<SlashCommandItem>>(emptyList())
     override val slashCommands: StateFlow<List<SlashCommandItem>> = _slashCommands.asStateFlow()
 
+    private val _notificationEvents = MutableSharedFlow<HermesNotificationEvent>(extraBufferCapacity = 64)
+    override val notificationEvents: SharedFlow<HermesNotificationEvent> = _notificationEvents.asSharedFlow()
+
     private val turnAccumulators = ConcurrentHashMap<String, TurnSegmentAccumulator>()
     private val subscribedSessions = ConcurrentHashMap.newKeySet<String>()
     private val interruptedGenerationBySession = ConcurrentHashMap<String, Long>()
     private val interruptedTurnIdsBySession = ConcurrentHashMap<String, MutableSet<String>>()
     private val lastInterruptedTurnIdBySession = ConcurrentHashMap<String, String>()
+    private val knownInboxSessionIds = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var hasBaselineInboxSnapshot = false
 
     @Volatile
     private var currentNode: GatewayNodeConfig? = null
@@ -176,6 +200,20 @@ class RealHermesClient(
                 appendTerminalText(chunk.text)
             }
         }
+        appScope.launch {
+            var previousActiveKeys = emptySet<String>()
+            approvalStateMachine.approvals.collect { list ->
+                val activeKeys = list.asSequence()
+                    .filter { it.status == ApprovalStatus.PENDING || it.status == ApprovalStatus.SUBMITTED }
+                    .map { it.key }
+                    .toSet()
+                val resolvedKeys = previousActiveKeys - activeKeys
+                resolvedKeys.forEach { key ->
+                    _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalResolved(key))
+                }
+                previousActiveKeys = activeKeys
+            }
+        }
     }
 
     override suspend fun connect(node: GatewayNodeConfig, profile: String) {
@@ -193,6 +231,8 @@ class RealHermesClient(
         interruptedGenerationBySession.clear()
         interruptedTurnIdsBySession.clear()
         lastInterruptedTurnIdBySession.clear()
+        knownInboxSessionIds.clear()
+        hasBaselineInboxSnapshot = false
         approvalStateMachine.clearAll()
 
         wsClient.connect(
@@ -267,6 +307,8 @@ class RealHermesClient(
         interruptedGenerationBySession.clear()
         interruptedTurnIdsBySession.clear()
         lastInterruptedTurnIdBySession.clear()
+        knownInboxSessionIds.clear()
+        hasBaselineInboxSnapshot = false
         hostTerminalClient.disconnect()
         wsClient.disconnect()
         currentNode = null
@@ -488,17 +530,103 @@ class RealHermesClient(
         }
     }
 
-    override suspend fun sendPrompt(sessionId: String, text: String): Result<Unit> = runCatching {
+    override suspend fun sendPrompt(
+        sessionId: String,
+        text: String,
+        attachments: List<OutgoingAttachmentPayload>,
+    ): Result<Unit> = runCatching {
         if (sessionId !in subscribedSessions) {
             val openError = openSessionInternal(sessionId, persistSelection = true).exceptionOrNull()
             if (openError != null) throw openError
         }
         clearInterruptSuppression(sessionId)
+
+        val isCanonical = (wsClient.connectionState.value as? ConnectionState.Ready)?.sessionAuthority == true
+        val canonicalImages = mutableListOf<Pair<String, String>>()
+        val fileRefs = mutableListOf<String>()
+        val uploadedChatAttachments = mutableListOf<ChatAttachment>()
+
+        for (item in attachments) {
+            when (item.kind) {
+                AttachmentKind.IMAGE -> {
+                    val encoded = Base64.getEncoder().encodeToString(item.bytes)
+                    val attachRes = wsClient.callRpc(
+                        method = "image.attach_bytes",
+                        params = buildJsonObject {
+                            put("session_id", sessionId)
+                            put("content_base64", encoded)
+                            put("filename", item.displayName)
+                        },
+                        timeoutMs = 60_000L,
+                    ) as? JsonObject ?: error("Invalid image.attach_bytes response for ${item.displayName}")
+                    val attached = attachRes.bool("attached") ?: false
+                    val remotePath = attachRes.str("path")?.takeIf { it.isNotBlank() }
+                    if (!attached || remotePath == null) {
+                        throw IllegalStateException(
+                            attachRes.str("message") ?: "Failed to attach image ${item.displayName}",
+                        )
+                    }
+                    val resolvedMime = attachRes.str("mime")?.takeIf { it.isNotBlank() } ?: item.mimeType
+                    canonicalImages.add(remotePath to resolvedMime)
+                    uploadedChatAttachments.add(
+                        ChatAttachment(
+                            id = item.id,
+                            displayName = item.displayName,
+                            mimeType = resolvedMime,
+                            kind = AttachmentKind.IMAGE,
+                            sizeBytes = item.bytes.size.toLong(),
+                            localUri = item.localUri,
+                            remotePath = remotePath,
+                        ),
+                    )
+                }
+
+                AttachmentKind.FILE -> {
+                    val encoded = Base64.getEncoder().encodeToString(item.bytes)
+                    val mime = item.mimeType.ifBlank { "application/octet-stream" }
+                    val dataUrl = "data:$mime;base64,$encoded"
+                    val attachRes = wsClient.callRpc(
+                        method = "file.attach",
+                        params = buildJsonObject {
+                            put("session_id", sessionId)
+                            put("data_url", dataUrl)
+                            put("name", item.displayName)
+                        },
+                        timeoutMs = 60_000L,
+                    ) as? JsonObject ?: error("Invalid file.attach response for ${item.displayName}")
+                    val attached = attachRes.bool("attached") ?: false
+                    val refText = attachRes.str("ref_text")?.takeIf { it.isNotBlank() }
+                    val remotePath = attachRes.str("ref_path")?.takeIf { it.isNotBlank() }
+                        ?: attachRes.str("path")?.takeIf { it.isNotBlank() }
+                    if (!attached || refText == null) {
+                        throw IllegalStateException("Failed to attach file ${item.displayName}")
+                    }
+                    fileRefs.add(refText)
+                    uploadedChatAttachments.add(
+                        ChatAttachment(
+                            id = item.id,
+                            displayName = attachRes.str("name")?.takeIf { it.isNotBlank() } ?: item.displayName,
+                            mimeType = mime,
+                            kind = AttachmentKind.FILE,
+                            sizeBytes = item.bytes.size.toLong(),
+                            localUri = item.localUri,
+                            remotePath = remotePath,
+                            refText = refText,
+                        ),
+                    )
+                }
+            }
+        }
+
+        val cleanUserText = text.trim()
+        val wireText = (fileRefs + listOfNotNull(cleanUserText.takeIf { it.isNotEmpty() })).joinToString("\n")
+
         val userMsg = ChatMessage(
             id = "u-${UUID.randomUUID()}",
             sessionId = sessionId,
             role = ChatRole.USER,
-            content = text,
+            content = cleanUserText,
+            attachments = uploadedChatAttachments,
             status = MessageStatus.COMPLETE,
             createdAtEpochMs = nowMs(),
         )
@@ -521,8 +649,18 @@ class RealHermesClient(
 
         val params = buildJsonObject {
             put("session_id", sessionId)
-            put("text", text)
+            put("text", wireText)
             put("submission_id", UUID.randomUUID().toString())
+            if (isCanonical && canonicalImages.isNotEmpty()) {
+                putJsonArray("attachments") {
+                    canonicalImages.forEach { (path, mime) ->
+                        addJsonObject {
+                            put("path", path)
+                            put("mime", mime)
+                        }
+                    }
+                }
+            }
         }
         try {
             val res = wsClient.callRpc("prompt.submit", params) as? JsonObject
@@ -559,6 +697,24 @@ class RealHermesClient(
             throw t
         }
     }.map { }
+
+    override suspend fun fetchRemoteMediaBytes(remotePath: String): Result<ByteArray> = runCatching {
+        val node = requireNode()
+        val secret = credentialVault.getSecret(node.id)
+        when (
+            val res = restClient.getMediaDataUrl(
+                node = node,
+                secret = secret,
+                remotePath = remotePath,
+                profile = currentProfile,
+            )
+        ) {
+            is RestResult.Success -> res.value
+            is RestResult.Unauthorized -> error(res.message)
+            is RestResult.NotFound -> error(res.message)
+            is RestResult.Failure -> error(res.message)
+        }
+    }
 
     override suspend fun interruptSession(sessionId: String): Result<Unit> = runCatching {
         var currentGen = _sessions.value.firstOrNull { it.sessionId == sessionId }?.executionGeneration ?: 0L
@@ -931,6 +1087,17 @@ class RealHermesClient(
             )
         }
         _inboxItems.value = items
+        if (!hasBaselineInboxSnapshot) {
+            items.forEach { knownInboxSessionIds.add(it.sessionId) }
+            hasBaselineInboxSnapshot = true
+        } else {
+            items.forEach { item ->
+                val isNew = knownInboxSessionIds.add(item.sessionId)
+                if (isNew && item.unread) {
+                    _notificationEvents.tryEmit(HermesNotificationEvent.InboxArrived(item))
+                }
+            }
+        }
         items
     }
 
@@ -1401,7 +1568,11 @@ class RealHermesClient(
     }
 
     private fun handleInboundEvent(event: InboundFrame.Event) {
-        approvalStateMachine.onCanonicalApprovalEvent(event)
+        val beforeApprovalKeys = activeApprovalKeys()
+        val canonicalAdded = approvalStateMachine.onCanonicalApprovalEvent(event)
+        if (canonicalAdded != null && canonicalAdded.key !in beforeApprovalKeys) {
+            _notificationEvents.tryEmit(HermesNotificationEvent.ApprovalRequested(canonicalAdded))
+        }
 
         val sid = event.sessionId
             ?: event.payload.str("session_id")
@@ -1520,6 +1691,13 @@ class RealHermesClient(
                         ),
                     )
                 }
+                _notificationEvents.tryEmit(
+                    HermesNotificationEvent.TurnFailed(
+                        sessionId = sid,
+                        sessionTitle = resolveSessionTitle(sid),
+                        errorMessage = errMsg,
+                    ),
+                )
             }
 
             "agent.terminal.output" -> {
@@ -1656,16 +1834,44 @@ class RealHermesClient(
                         cachedInputTokens = it.int("cache_read") ?: it.int("cached_input_tokens") ?: 0,
                     )
                 }
+                var resolvedReplyPreview = finalContent
+                val errorReason = event.payload.str("error") ?: event.payload.str("failure_reason")
                 updateStreamingAssistant(sid, turnId) { msg ->
                     val cleanedTools = msg.toolCalls.filterNot { it.status == ToolCallStatus.GENERATING }
+                    val mergedContent = finalContent.ifEmpty { msg.content }
+                    resolvedReplyPreview = mergedContent
                     msg.copy(
-                        content = finalContent.ifEmpty { msg.content },
+                        content = mergedContent,
                         reasoningText = acc.renderedReasoning().ifEmpty { msg.reasoningText },
                         toolCalls = cleanedTools,
                         status = finalStatus,
                         usage = usage ?: msg.usage,
-                        errorMessage = event.payload.str("error") ?: event.payload.str("failure_reason"),
+                        errorMessage = errorReason,
                     )
+                }
+                val sessionTitle = resolveSessionTitle(sid)
+                when (finalStatus) {
+                    MessageStatus.COMPLETE -> {
+                        _notificationEvents.tryEmit(
+                            HermesNotificationEvent.TurnCompleted(
+                                sessionId = sid,
+                                sessionTitle = sessionTitle,
+                                replyPreview = resolvedReplyPreview,
+                            ),
+                        )
+                    }
+                    MessageStatus.ERROR -> {
+                        _notificationEvents.tryEmit(
+                            HermesNotificationEvent.TurnFailed(
+                                sessionId = sid,
+                                sessionTitle = sessionTitle,
+                                errorMessage = errorReason ?: "Turn failed",
+                            ),
+                        )
+                    }
+                    MessageStatus.STREAMING,
+                    MessageStatus.INTERRUPTED,
+                    -> Unit
                 }
             }
 
@@ -2127,15 +2333,20 @@ class RealHermesClient(
                 "user" -> {
                     flushToolsIntoTurn()
                     activeAssistantIdx = null
-                    val text = extractTranscriptText(obj)
-                    if (text.isNotBlank()) {
+                    val rawText = extractTranscriptText(obj)
+                    val (cleanedText, parsedAttachments) = parseHistoryAttachmentsAndText(
+                        rawText = rawText,
+                        contentArray = obj["content"] as? JsonArray,
+                    )
+                    if (cleanedText.isNotBlank() || parsedAttachments.isNotEmpty()) {
                         val rowId = obj.long("row_id")
                         result.add(
                             ChatMessage(
                                 id = rowId?.let { "row-$it" } ?: "hist-u-$index",
                                 sessionId = sessionId,
                                 role = ChatRole.USER,
-                                content = text,
+                                content = cleanedText,
+                                attachments = parsedAttachments,
                                 status = MessageStatus.COMPLETE,
                                 createdAtEpochMs = createdMs,
                             ),
@@ -2778,6 +2989,17 @@ class RealHermesClient(
             }
         }
     }
+
+    private fun activeApprovalKeys(): Set<String> =
+        approvalStateMachine.approvals.value
+            .asSequence()
+            .filter { it.status == ApprovalStatus.PENDING || it.status == ApprovalStatus.SUBMITTED }
+            .map { it.key }
+            .toSet()
+
+    private fun resolveSessionTitle(sessionId: String): String =
+        _sessions.value.firstOrNull { it.sessionId == sessionId }?.title?.takeIf { it.isNotBlank() }
+            ?: "Hermes"
 
     private fun requireNode(): GatewayNodeConfig =
         currentNode ?: error("No active gateway node connected")

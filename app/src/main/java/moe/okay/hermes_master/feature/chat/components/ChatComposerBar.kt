@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +30,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -38,6 +45,7 @@ import moe.okay.hermes_master.core.designsystem.components.HermesMorphSendStopBu
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesMotion
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
+import moe.okay.hermes_master.core.model.ComposerAttachment
 import moe.okay.hermes_master.core.model.SlashCommandItem
 import moe.okay.hermes_master.feature.chat.SlashCommandHelper
 
@@ -53,9 +61,16 @@ fun ChatComposerBar(
     onSteer: (String) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    pendingAttachments: List<ComposerAttachment> = emptyList(),
+    isUploadingAttachments: Boolean = false,
+    onPickImages: () -> Unit = {},
+    onPickFiles: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
 ) {
     val currentText = textFieldState.text.toString()
     val hasInput = currentText.isNotBlank()
+    val canSend = (hasInput || pendingAttachments.isNotEmpty()) && !isUploadingAttachments
+    var showAttachMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -146,6 +161,18 @@ fun ChatComposerBar(
             }
         }
 
+        AnimatedVisibility(
+            visible = pendingAttachments.isNotEmpty(),
+            enter = fadeIn(HermesMotion.fastEffectsSpec()) + expandVertically(HermesMotion.fastSpatialSpec()),
+            exit = fadeOut(HermesMotion.fastEffectsSpec()) + shrinkVertically(HermesMotion.fastSpatialSpec()),
+        ) {
+            ComposerAttachmentStrip(
+                attachments = pendingAttachments,
+                isUploading = isUploadingAttachments,
+                onRemove = onRemoveAttachment,
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
@@ -170,14 +197,59 @@ fun ChatComposerBar(
             HermesComposerFloatingToolbar(
                 expanded = true,
                 leadingContent = {
-                    IconButton(
-                        onClick = onToggleSlashPalette,
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                    ) {
-                        Icon(
-                            imageVector = HermesIcons.SlashCommand,
-                            contentDescription = stringResource(R.string.action_slash_commands),
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            IconButton(
+                                onClick = { showAttachMenu = true },
+                                enabled = !isUploadingAttachments,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HermesIcons.AttachFile,
+                                    contentDescription = stringResource(R.string.action_attach),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.attach_menu_photos)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = HermesIcons.Image,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        onPickImages()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.attach_menu_files)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = HermesIcons.Document,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        onPickFiles()
+                                    },
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleSlashPalette,
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = HermesIcons.SlashCommand,
+                                contentDescription = stringResource(R.string.action_slash_commands),
+                            )
+                        }
                     }
                 },
             ) {
@@ -202,10 +274,12 @@ fun ChatComposerBar(
                     }
                     HermesMorphSendStopButton(
                         isStreaming = isStreaming,
-                        enabled = hasInput,
+                        enabled = canSend,
                         onSend = {
                             val prompt = textFieldState.text.toString()
-                            if (prompt.isNotBlank()) {
+                            if (pendingAttachments.isNotEmpty()) {
+                                onSend(prompt)
+                            } else if (prompt.isNotBlank()) {
                                 textFieldState.setTextAndPlaceCursorAtEnd("")
                                 onSend(prompt)
                             }

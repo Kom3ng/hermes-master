@@ -51,6 +51,7 @@ import moe.okay.hermes_master.R
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
 import moe.okay.hermes_master.core.model.HermesRoute
+import moe.okay.hermes_master.core.model.NotificationNavTarget
 import moe.okay.hermes_master.feature.chat.ChatRoute
 import moe.okay.hermes_master.feature.inbox.InboxRoute
 import moe.okay.hermes_master.feature.mcp.McpRoute
@@ -75,6 +76,7 @@ fun HermesAppShell(
     val activeClient by container.hermesRepository.activeClient.collectAsStateWithLifecycle()
     val inboxItems by remember(activeClient) { activeClient.inboxItems }.collectAsStateWithLifecycle()
     val prefs by container.hermesRepository.preferences.collectAsStateWithLifecycle()
+    val pendingNavTarget by container.notificationCoordinator.pendingNavTarget.collectAsStateWithLifecycle()
     val unreadInboxCount = inboxItems.count { it.unread }
 
     LaunchedEffect(Unit) {
@@ -87,6 +89,27 @@ fun HermesAppShell(
         initialValue = if (isExpanded) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
     )
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(selectedTab) {
+        container.notificationCoordinator.setInboxVisible(selectedTab == HermesTopLevelTab.Inbox)
+    }
+
+    LaunchedEffect(pendingNavTarget) {
+        val target = pendingNavTarget ?: return@LaunchedEffect
+        when (target.tab) {
+            NotificationNavTarget.TAB_INBOX -> {
+                HermesBackStackController.selectTab(backStack, HermesTopLevelTab.Inbox)
+            }
+            NotificationNavTarget.TAB_CHAT -> {
+                val sid = target.sessionId
+                HermesBackStackController.openChat(backStack, sid)
+                if (!sid.isNullOrBlank()) {
+                    container.hermesRepository.activeClient.value.openSession(sid)
+                }
+            }
+        }
+        container.notificationCoordinator.consumeNavTarget(target)
+    }
 
     val navContent: @Composable (Modifier) -> Unit = { navModifier ->
         NavDisplay(

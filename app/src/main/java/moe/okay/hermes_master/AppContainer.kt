@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import moe.okay.hermes_master.core.network.HermesOkHttpFactory
+import moe.okay.hermes_master.core.notifications.HermesNotificationCoordinator
+import moe.okay.hermes_master.core.notifications.HermesNotificationManager
 import moe.okay.hermes_master.core.storage.CredentialVault
 import moe.okay.hermes_master.core.storage.HermesPreferencesStore
 import moe.okay.hermes_master.core.storage.TinkGatewayCredentialStore
@@ -65,6 +67,17 @@ class AppContainer(
         realClient = realHermesClient,
         mockClient = mockHermesClient,
         appScope = appScope,
+    )
+
+    val notificationManager: HermesNotificationManager = HermesNotificationManager(
+        context = applicationContext,
+    )
+
+    val notificationCoordinator: HermesNotificationCoordinator = HermesNotificationCoordinator(
+        context = applicationContext,
+        appScope = appScope,
+        repository = hermesRepository,
+        notificationManager = notificationManager,
     )
 }
 

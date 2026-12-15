@@ -10,6 +10,8 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
@@ -29,7 +31,9 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
@@ -43,8 +47,12 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.PushPin
@@ -75,6 +83,11 @@ object HermesIcons {
     val Schedule: ImageVector = Icons.Rounded.Schedule
     val SlashCommand: ImageVector = Icons.Rounded.Code
     val Attach: ImageVector = Icons.Rounded.AddCircleOutline
+    val AttachFile: ImageVector = Icons.Rounded.AttachFile
+    val Image: ImageVector = Icons.Rounded.Image
+    val PictureAsPdf: ImageVector = Icons.Rounded.PictureAsPdf
+    val AudioFile: ImageVector = Icons.Rounded.AudioFile
+    val FolderZip: ImageVector = Icons.Rounded.FolderZip
     val Inspect: ImageVector = Icons.Rounded.Tune
 
     val Chat: ImageVector = Icons.AutoMirrored.Rounded.Chat
@@ -136,5 +149,8 @@ object HermesIcons {
     val CodeFont: ImageVector = Icons.Rounded.TextFields
     val UploadFont: ImageVector = Icons.Rounded.UploadFile
     val Hub: ImageVector = Icons.Rounded.Hub
+    val Notifications: ImageVector = Icons.Rounded.Notifications
+    val NotificationsActive: ImageVector = Icons.Rounded.NotificationsActive
+    val NotificationsOff: ImageVector = Icons.Rounded.NotificationsOff
     val Settings: ImageVector = Icons.Rounded.Settings
 }
