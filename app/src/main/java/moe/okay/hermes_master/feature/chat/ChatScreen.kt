@@ -100,6 +100,7 @@ import moe.okay.hermes_master.core.designsystem.components.HermesInlineStatusInd
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
 import moe.okay.hermes_master.core.designsystem.components.HermesReconnectingBanner
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
+import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.model.ApprovalMode
@@ -360,6 +361,11 @@ fun ChatScreen(
                         sessions = uiState.sessions,
                         activeSessionId = uiState.activeSessionId,
                         mutatingSessionIds = uiState.mutatingSessionIds,
+                        isCreatingSession = uiState.isCreatingSession,
+                        openingSessionId = uiState.openingSessionId,
+                        isLoadingSessions = uiState.isBootstrapping ||
+                            uiState.connectionState is ConnectionState.Connecting ||
+                            uiState.connectionState is ConnectionState.Handshaking,
                         onSelectSession = { sid ->
                             onSelectSession(sid)
                             scope.launch { drawerState.close() }
@@ -407,6 +413,11 @@ fun ChatScreen(
                             sessions = uiState.sessions,
                             activeSessionId = uiState.activeSessionId,
                             mutatingSessionIds = uiState.mutatingSessionIds,
+                            isCreatingSession = uiState.isCreatingSession,
+                            openingSessionId = uiState.openingSessionId,
+                            isLoadingSessions = uiState.isBootstrapping ||
+                                uiState.connectionState is ConnectionState.Connecting ||
+                                uiState.connectionState is ConnectionState.Handshaking,
                             onSelectSession = onSelectSession,
                             onCreateSession = onCreateSession,
                             onTogglePinSession = onTogglePinSession,
@@ -625,7 +636,8 @@ private fun ChatDetailScaffold(
 
     LaunchedEffect(uiState.activeSessionId, uiState.messages.isNotEmpty()) {
         if (!uiState.activeSessionId.isNullOrBlank() && uiState.messages.isNotEmpty()) {
-            listState.scrollToItem(uiState.messages.size)
+            val bottomIndex = uiState.messages.size + if (uiState.isAwaitingFirstAssistantToken) 1 else 0
+            listState.scrollToItem(bottomIndex)
         }
     }
 
@@ -637,9 +649,11 @@ private fun ChatDetailScaffold(
         lastMsg?.toolCalls?.size ?: 0,
         lastTool?.outputText?.length ?: 0,
         uiState.sessionPendingApprovals.size,
+        uiState.isAwaitingFirstAssistantToken,
     ) {
         if (uiState.messages.isNotEmpty() && (isNewUserMessage || (isNearBottom && !listState.isScrollInProgress))) {
-            listState.scrollToItem(uiState.messages.size)
+            val bottomIndex = uiState.messages.size + if (uiState.isAwaitingFirstAssistantToken) 1 else 0
+            listState.scrollToItem(bottomIndex)
         }
     }
 
@@ -825,6 +839,9 @@ private fun ChatDetailScaffold(
                         onStop = onStopStreaming,
                         pendingAttachments = uiState.pendingAttachments,
                         isUploadingAttachments = uiState.isUploadingAttachments,
+                        isBusy = uiState.isUploadingAttachments ||
+                            uiState.isSendingPrompt ||
+                            uiState.isInterrupting,
                         onPickImages = onPickImages,
                         onPickFiles = onPickFiles,
                         onRemoveAttachment = onRemoveAttachment,
@@ -844,6 +861,14 @@ private fun ChatDetailScaffold(
                     .fillMaxSize()
                     .widthIn(max = 820.dp),
             ) {
+                if (uiState.hasTopBarActivity) {
+                    HermesWavyProgress(
+                        linear = true,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+
                 when (val conn = uiState.connectionState) {
                     is ConnectionState.Reconnecting -> {
                         val seconds = ((conn.nextRetryDelayMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
@@ -939,6 +964,7 @@ private fun ChatDetailScaffold(
                             ChatMessagesList(
                                 messages = uiState.messages,
                                 listState = listState,
+                                isAwaitingFirstToken = uiState.isAwaitingFirstAssistantToken,
                                 onLoadRemoteMedia = onLoadRemoteMedia,
                                 onImageClick = { attachment, bitmap ->
                                     previewImage = attachment to bitmap
@@ -946,7 +972,15 @@ private fun ChatDetailScaffold(
                             )
                         }
 
-                        conn is ConnectionState.Connecting || conn is ConnectionState.Handshaking -> {
+                        conn is ConnectionState.Connecting ||
+                            conn is ConnectionState.Handshaking ||
+                            uiState.isSwitchingNode ||
+                            uiState.isBootstrapping ||
+                            uiState.openingSessionId != null ||
+                            uiState.isCreatingSession -> {
+                            val isTransportConnecting = conn is ConnectionState.Connecting ||
+                                conn is ConnectionState.Handshaking ||
+                                uiState.isSwitchingNode
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -960,12 +994,24 @@ private fun ChatDetailScaffold(
                                     contained = true,
                                 )
                                 Text(
-                                    text = stringResource(R.string.chat_connecting_title),
+                                    text = stringResource(
+                                        if (isTransportConnecting) {
+                                            R.string.chat_connecting_title
+                                        } else {
+                                            R.string.chat_loading_session_title
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.padding(top = 16.dp),
                                 )
                                 Text(
-                                    text = stringResource(R.string.chat_connecting_detail),
+                                    text = stringResource(
+                                        if (isTransportConnecting) {
+                                            R.string.chat_connecting_detail
+                                        } else {
+                                            R.string.chat_loading_session_detail
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp),
@@ -1114,6 +1160,7 @@ private fun ApprovalPolicyTopBarButton(
 private fun ChatMessagesList(
     messages: List<ChatMessage>,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    isAwaitingFirstToken: Boolean,
     onLoadRemoteMedia: suspend (String) -> ByteArray?,
     onImageClick: (ChatAttachment, Bitmap?) -> Unit,
 ) {
@@ -1130,8 +1177,52 @@ private fun ChatMessagesList(
                 onImageClick = onImageClick,
             )
         }
+        if (isAwaitingFirstToken) {
+            item(key = "__chat_awaiting_reply__") {
+                AwaitingAssistantReplyBubble()
+            }
+        }
         item(key = "__chat_bottom_anchor__") {
             Spacer(modifier = Modifier.height(1.dp))
+        }
+    }
+}
+
+@Composable
+private fun AwaitingAssistantReplyBubble() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 820.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HermesLoadingMorph(
+                    contentDescription = stringResource(R.string.loading_morph_a11y),
+                    size = 18.dp,
+                )
+                Text(
+                    text = stringResource(R.string.chat_role_hermes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.chat_waiting_reply),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

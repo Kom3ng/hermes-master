@@ -33,6 +33,9 @@ data class SettingsUiState(
     val isUpdatingApprovalMode: Boolean = false,
     val isNodeEditorOpen: Boolean = false,
     val editingNode: GatewayNodeConfig? = null,
+    val isSavingNode: Boolean = false,
+    val isApplyingProfile: Boolean = false,
+    val deletingNodeIds: Set<String> = emptySet(),
     val diagnostics: ConnectionDiagnostics? = null,
     val isRunningDiagnostics: Boolean = false,
     val errorBanner: String? = null,
@@ -47,6 +50,9 @@ class SettingsViewModel(
     private data class LocalSettingsState(
         val isNodeEditorOpen: Boolean = false,
         val editingNode: GatewayNodeConfig? = null,
+        val isSavingNode: Boolean = false,
+        val isApplyingProfile: Boolean = false,
+        val deletingNodeIds: Set<String> = emptySet(),
         val diagnostics: ConnectionDiagnostics? = null,
         val isRunningDiagnostics: Boolean = false,
         val isUpdatingApprovalMode: Boolean = false,
@@ -73,6 +79,9 @@ class SettingsViewModel(
             isUpdatingApprovalMode = local.isUpdatingApprovalMode,
             isNodeEditorOpen = local.isNodeEditorOpen,
             editingNode = local.editingNode,
+            isSavingNode = local.isSavingNode,
+            isApplyingProfile = local.isApplyingProfile,
+            deletingNodeIds = local.deletingNodeIds,
             diagnostics = local.diagnostics,
             isRunningDiagnostics = local.isRunningDiagnostics,
             errorBanner = local.errorBanner,
@@ -145,9 +154,15 @@ class SettingsViewModel(
     }
 
     fun updateActiveProfile(profile: String, appliedNotice: String) {
+        if (localState.value.isApplyingProfile) return
         viewModelScope.launch {
-            repository.updateActiveProfile(profile)
-            localState.update { it.copy(noticeBanner = appliedNotice) }
+            localState.update { it.copy(isApplyingProfile = true, errorBanner = null) }
+            try {
+                repository.updateActiveProfile(profile)
+                localState.update { it.copy(noticeBanner = appliedNotice) }
+            } finally {
+                localState.update { it.copy(isApplyingProfile = false) }
+            }
         }
     }
 
@@ -155,14 +170,17 @@ class SettingsViewModel(
         if (localState.value.isUpdatingApprovalMode) return
         viewModelScope.launch {
             localState.update { it.copy(isUpdatingApprovalMode = true, errorBanner = null) }
-            repository.activeClient.value.setApprovalMode(mode)
-                .onSuccess {
-                    localState.update { it.copy(noticeBanner = appliedNotice) }
-                }
-                .onFailure { err ->
-                    localState.update { it.copy(errorBanner = err.message ?: "Failed to update approval mode") }
-                }
-            localState.update { it.copy(isUpdatingApprovalMode = false) }
+            try {
+                repository.activeClient.value.setApprovalMode(mode)
+                    .onSuccess {
+                        localState.update { it.copy(noticeBanner = appliedNotice) }
+                    }
+                    .onFailure { err ->
+                        localState.update { it.copy(errorBanner = err.message ?: "Failed to update approval mode") }
+                    }
+            } finally {
+                localState.update { it.copy(isUpdatingApprovalMode = false) }
+            }
         }
     }
 
@@ -218,38 +236,49 @@ class SettingsViewModel(
         val cleanSession = newSessionToken.trim()
 
         viewModelScope.launch {
-            if (clearExistingSecret) {
-                repository.clearNodeSecret(nodeId)
-            }
-            val secret = if (cleanBearer.isNotEmpty() || cleanSession.isNotEmpty()) {
-                val existing = if (!clearExistingSecret) repository.credentialVault.getSecret(nodeId) else null
-                GatewayNodeSecret(
-                    nodeId = nodeId,
-                    bearerToken = cleanBearer.ifEmpty { existing?.bearerToken.orEmpty() },
-                    sessionToken = cleanSession.ifEmpty { existing?.sessionToken.orEmpty() },
-                    refreshToken = existing?.refreshToken.orEmpty(),
-                    customHeaders = existing?.customHeaders.orEmpty(),
-                )
-            } else {
-                null
-            }
-            repository.saveNodeWithSecret(node = node, secret = secret)
-            localState.update {
-                it.copy(
-                    isNodeEditorOpen = false,
-                    editingNode = null,
-                    errorBanner = null,
-                    noticeBanner = savedNotice,
-                )
+            localState.update { it.copy(isSavingNode = true, errorBanner = null) }
+            try {
+                if (clearExistingSecret) {
+                    repository.clearNodeSecret(nodeId)
+                }
+                val secret = if (cleanBearer.isNotEmpty() || cleanSession.isNotEmpty()) {
+                    val existing = if (!clearExistingSecret) repository.credentialVault.getSecret(nodeId) else null
+                    GatewayNodeSecret(
+                        nodeId = nodeId,
+                        bearerToken = cleanBearer.ifEmpty { existing?.bearerToken.orEmpty() },
+                        sessionToken = cleanSession.ifEmpty { existing?.sessionToken.orEmpty() },
+                        refreshToken = existing?.refreshToken.orEmpty(),
+                        customHeaders = existing?.customHeaders.orEmpty(),
+                    )
+                } else {
+                    null
+                }
+                repository.saveNodeWithSecret(node = node, secret = secret)
+                localState.update {
+                    it.copy(
+                        isNodeEditorOpen = false,
+                        editingNode = null,
+                        errorBanner = null,
+                        noticeBanner = savedNotice,
+                    )
+                }
+            } finally {
+                localState.update { it.copy(isSavingNode = false) }
             }
         }
     }
 
     fun deleteNode(nodeId: String, deletedNotice: String) {
         if (nodeId == HermesUserPreferences.DEFAULT_MOCK_NODE_ID) return
+        if (nodeId in localState.value.deletingNodeIds) return
         viewModelScope.launch {
-            repository.deleteNode(nodeId)
-            localState.update { it.copy(noticeBanner = deletedNotice) }
+            localState.update { it.copy(deletingNodeIds = it.deletingNodeIds + nodeId, errorBanner = null) }
+            try {
+                repository.deleteNode(nodeId)
+                localState.update { it.copy(noticeBanner = deletedNotice) }
+            } finally {
+                localState.update { it.copy(deletingNodeIds = it.deletingNodeIds - nodeId) }
+            }
         }
     }
 
@@ -260,8 +289,12 @@ class SettingsViewModel(
                 ?: prefs.activeNode
                 ?: return@launch
             localState.update { it.copy(isRunningDiagnostics = true, errorBanner = null) }
-            val result = repository.activeClient.value.runDiagnostics(targetNode)
-            localState.update { it.copy(diagnostics = result, isRunningDiagnostics = false) }
+            try {
+                val result = repository.activeClient.value.runDiagnostics(targetNode)
+                localState.update { it.copy(diagnostics = result) }
+            } finally {
+                localState.update { it.copy(isRunningDiagnostics = false) }
+            }
         }
     }
 

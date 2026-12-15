@@ -69,6 +69,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.window.core.layout.WindowSizeClass
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesEmptyStateView
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
@@ -212,11 +213,21 @@ fun InboxScreen(
                             )
                         }
                     }
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = HermesIcons.Reconnecting,
-                            contentDescription = stringResource(R.string.common_refresh),
-                        )
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !uiState.isRefreshing,
+                    ) {
+                        if (uiState.isRefreshing) {
+                            HermesCompactSpinner(
+                                size = 18.dp,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HermesIcons.Reconnecting,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        }
                     }
                 },
             )
@@ -238,7 +249,7 @@ fun InboxScreen(
                 )
             }
 
-            if (uiState.isRefreshing) {
+            if (uiState.isRefreshing || uiState.promotingSessionId != null) {
                 HermesWavyProgress(
                     linear = true,
                     color = MaterialTheme.colorScheme.primary,
@@ -289,6 +300,7 @@ fun InboxScreen(
                         InboxDetailPane(
                             item = uiState.selectedItem,
                             promoting = uiState.selectedItem?.sessionId == uiState.promotingSessionId,
+                            markingRead = uiState.selectedItem?.sessionId in uiState.markingReadSessionIds,
                             onMarkRead = onMarkRead,
                             onPromoteToChat = onPromoteToChat,
                             modifier = Modifier.fillMaxSize(),
@@ -308,6 +320,7 @@ fun InboxScreen(
             InboxDetailPane(
                 item = uiState.selectedItem,
                 promoting = uiState.selectedItem.sessionId == uiState.promotingSessionId,
+                markingRead = uiState.selectedItem.sessionId in uiState.markingReadSessionIds,
                 onMarkRead = onMarkRead,
                 onPromoteToChat = { sessionId, prompt ->
                     showCompactDetailSheet = false
@@ -508,6 +521,12 @@ private fun InboxDigestCard(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
+                        if (promoting) {
+                            HermesCompactSpinner(
+                                size = 16.dp,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.inbox_continue_in_chat),
                             maxLines = 1,
@@ -615,6 +634,9 @@ private fun CronJobRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (busy) {
+                    HermesCompactSpinner(size = 16.dp)
+                }
                 if (job.running) {
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
@@ -703,6 +725,7 @@ private fun CronJobRow(
 private fun InboxDetailPane(
     item: InboxItem?,
     promoting: Boolean,
+    markingRead: Boolean,
     onMarkRead: (String, Boolean) -> Unit,
     onPromoteToChat: (String, String?) -> Unit,
     modifier: Modifier = Modifier,
@@ -811,11 +834,15 @@ private fun InboxDetailPane(
                 enabled = !item.running && !promoting,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.Chat,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (promoting) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.Chat,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(R.string.inbox_continue_in_chat),
                     maxLines = 1,
@@ -826,14 +853,18 @@ private fun InboxDetailPane(
 
             OutlinedButton(
                 onClick = { onMarkRead(item.sessionId, item.unread) },
-                enabled = !item.running,
+                enabled = !item.running && !markingRead,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = if (item.unread) HermesIcons.MarkRead else HermesIcons.MarkUnread,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (markingRead) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = if (item.unread) HermesIcons.MarkRead else HermesIcons.MarkUnread,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(
                         if (item.unread) R.string.inbox_mark_read else R.string.inbox_mark_unread,

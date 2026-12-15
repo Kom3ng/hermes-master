@@ -145,15 +145,8 @@ fun HermesAppShell(
                 entry<HermesRoute.Skills> {
                     SkillsRoute(
                         container = container,
-                        onAskAboutSkill = { prompt ->
-                            scope.launch {
-                                val client = container.hermesRepository.activeClient.value
-                                val created = client.createSession(title = "Skill Guidance").getOrNull()
-                                if (created != null) {
-                                    client.sendPrompt(created.sessionId, prompt)
-                                    HermesBackStackController.openChat(backStack, created.sessionId)
-                                }
-                            }
+                        onOpenChatSession = { sessionId ->
+                            HermesBackStackController.openChat(backStack, sessionId)
                         },
                     )
                 }

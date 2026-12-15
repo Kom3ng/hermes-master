@@ -168,6 +168,12 @@ class RealHermesClient(
     private val _notificationEvents = MutableSharedFlow<HermesNotificationEvent>(extraBufferCapacity = 64)
     override val notificationEvents: SharedFlow<HermesNotificationEvent> = _notificationEvents.asSharedFlow()
 
+    private val _isBootstrapping = MutableStateFlow(false)
+    override val isBootstrapping: StateFlow<Boolean> = _isBootstrapping.asStateFlow()
+
+    private val _loadingSessionId = MutableStateFlow<String?>(null)
+    override val loadingSessionId: StateFlow<String?> = _loadingSessionId.asStateFlow()
+
     private val turnAccumulators = ConcurrentHashMap<String, TurnSegmentAccumulator>()
     private val subscribedSessions = ConcurrentHashMap.newKeySet<String>()
     private val interruptedGenerationBySession = ConcurrentHashMap<String, Long>()
@@ -226,6 +232,8 @@ class RealHermesClient(
         _activeSessionId.value = null
         _messagesBySession.value = emptyMap()
         _approvalMode.value = ApprovalMode.MANUAL
+        _isBootstrapping.value = false
+        _loadingSessionId.value = null
         turnAccumulators.clear()
         subscribedSessions.clear()
         interruptedGenerationBySession.clear()
@@ -248,35 +256,40 @@ class RealHermesClient(
                     is ConnectionState.Ready -> {
                         if (!needsSocketBootstrap) return@collect
                         needsSocketBootstrap = false
-                        val sessionsResult = refreshSessions()
-                        refreshInbox()
-                        refreshCommandsCatalog()
-                        val preferredSessionId = currentNode?.let { activeNode ->
-                            runCatching {
-                                preferredSessionIdProvider(activeNode.id, currentProfile)
-                            }.getOrNull()
-                        }
-                        val targetSessionId = _activeSessionId.value?.takeIf { it.isNotBlank() }
-                            ?: SessionOrdering.pickInitialSessionId(
-                                sessions = sessionsResult.getOrNull().orEmpty(),
-                                currentActiveSessionId = null,
-                                preferredSessionId = preferredSessionId,
-                            )
-                        if (!targetSessionId.isNullOrBlank()) {
-                            val hasLocalMessages = _messagesBySession.value[targetSessionId].orEmpty().isNotEmpty()
-                            val hasReplayGap = _sessions.value
-                                .firstOrNull { it.sessionId == targetSessionId }
-                                ?.replayGapDetected == true
-                            openSessionInternal(
-                                sessionId = targetSessionId,
-                                persistSelection = false,
-                                omitMessages = hasLocalMessages && !hasReplayGap,
-                            )
-                        }
-                        scopedScope?.launch {
-                            if (refreshApprovalMode().isFailure) {
-                                // Older gateways may omit config.get approvals.mode; snapshot/session.info still updates it.
+                        _isBootstrapping.value = true
+                        try {
+                            val sessionsResult = refreshSessions()
+                            refreshInbox()
+                            refreshCommandsCatalog()
+                            val preferredSessionId = currentNode?.let { activeNode ->
+                                runCatching {
+                                    preferredSessionIdProvider(activeNode.id, currentProfile)
+                                }.getOrNull()
                             }
+                            val targetSessionId = _activeSessionId.value?.takeIf { it.isNotBlank() }
+                                ?: SessionOrdering.pickInitialSessionId(
+                                    sessions = sessionsResult.getOrNull().orEmpty(),
+                                    currentActiveSessionId = null,
+                                    preferredSessionId = preferredSessionId,
+                                )
+                            if (!targetSessionId.isNullOrBlank()) {
+                                val hasLocalMessages = _messagesBySession.value[targetSessionId].orEmpty().isNotEmpty()
+                                val hasReplayGap = _sessions.value
+                                    .firstOrNull { it.sessionId == targetSessionId }
+                                    ?.replayGapDetected == true
+                                openSessionInternal(
+                                    sessionId = targetSessionId,
+                                    persistSelection = false,
+                                    omitMessages = hasLocalMessages && !hasReplayGap,
+                                )
+                            }
+                            scopedScope?.launch {
+                                if (refreshApprovalMode().isFailure) {
+                                    // Older gateways may omit config.get approvals.mode; snapshot/session.info still updates it.
+                                }
+                            }
+                        } finally {
+                            _isBootstrapping.value = false
                         }
                     }
 
@@ -287,11 +300,15 @@ class RealHermesClient(
                     is ConnectionState.Idle,
                     -> {
                         needsSocketBootstrap = true
+                        _isBootstrapping.value = false
+                        _loadingSessionId.value = null
                         subscribedSessions.clear()
                     }
 
                     is ConnectionState.Handshaking -> {
                         needsSocketBootstrap = true
+                        _isBootstrapping.value = false
+                        _loadingSessionId.value = null
                     }
 
                     is ConnectionState.StallProbing -> Unit
@@ -303,6 +320,8 @@ class RealHermesClient(
     override suspend fun disconnect() {
         scopedScope?.cancel("Disconnected")
         scopedScope = null
+        _isBootstrapping.value = false
+        _loadingSessionId.value = null
         subscribedSessions.clear()
         interruptedGenerationBySession.clear()
         interruptedTurnIdsBySession.clear()
@@ -427,37 +446,46 @@ class RealHermesClient(
         persistSelection: Boolean,
         omitMessages: Boolean = false,
     ): Result<SessionSummary> = runCatching {
-        val params = buildJsonObject {
-            put("session_id", sessionId)
-            put("profile", currentProfile)
-            if (omitMessages) {
-                put("omit_messages", true)
-            } else {
-                put("display_projection", true)
+        if (!omitMessages) {
+            _loadingSessionId.value = sessionId
+        }
+        try {
+            val params = buildJsonObject {
+                put("session_id", sessionId)
+                put("profile", currentProfile)
+                if (omitMessages) {
+                    put("omit_messages", true)
+                } else {
+                    put("display_projection", true)
+                }
+            }
+            val res = wsClient.callRpc("session.resume", params) as JsonObject
+            updateApprovalModeFromSnapshot(res)
+            val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
+            val summary = parseSessionSnapshot(
+                res = res,
+                fallbackTitle = existing?.title?.takeIf { it.isNotBlank() } ?: sessionId,
+                existing = existing,
+            ).copy(
+                replayGapDetected = if (omitMessages) existing?.replayGapDetected ?: false else false,
+            )
+            subscribedSessions.add(summary.sessionId)
+            _activeSessionId.value = summary.sessionId
+            upsertSessionSummary(summary)
+            updateStreamWatermarkFromSnapshot(summary.sessionId, res)
+            if (!omitMessages) {
+                hydrateSnapshotMessages(summary.sessionId, res, snapshotRunning = summary.running)
+            }
+            restorePendingRequestsFromSnapshot(summary.sessionId, res)
+            if (persistSelection) {
+                persistActiveSession(summary.sessionId)
+            }
+            summary
+        } finally {
+            if (_loadingSessionId.value == sessionId) {
+                _loadingSessionId.value = null
             }
         }
-        val res = wsClient.callRpc("session.resume", params) as JsonObject
-        updateApprovalModeFromSnapshot(res)
-        val existing = _sessions.value.firstOrNull { it.sessionId == sessionId }
-        val summary = parseSessionSnapshot(
-            res = res,
-            fallbackTitle = existing?.title?.takeIf { it.isNotBlank() } ?: sessionId,
-            existing = existing,
-        ).copy(
-            replayGapDetected = if (omitMessages) existing?.replayGapDetected ?: false else false,
-        )
-        subscribedSessions.add(summary.sessionId)
-        _activeSessionId.value = summary.sessionId
-        upsertSessionSummary(summary)
-        updateStreamWatermarkFromSnapshot(summary.sessionId, res)
-        if (!omitMessages) {
-            hydrateSnapshotMessages(summary.sessionId, res, snapshotRunning = summary.running)
-        }
-        restorePendingRequestsFromSnapshot(summary.sessionId, res)
-        if (persistSelection) {
-            persistActiveSession(summary.sessionId)
-        }
-        summary
     }
 
     override suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary> = runCatching {

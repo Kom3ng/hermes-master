@@ -63,13 +63,14 @@ fun ChatComposerBar(
     modifier: Modifier = Modifier,
     pendingAttachments: List<ComposerAttachment> = emptyList(),
     isUploadingAttachments: Boolean = false,
+    isBusy: Boolean = isUploadingAttachments,
     onPickImages: () -> Unit = {},
     onPickFiles: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
 ) {
     val currentText = textFieldState.text.toString()
     val hasInput = currentText.isNotBlank()
-    val canSend = (hasInput || pendingAttachments.isNotEmpty()) && !isUploadingAttachments
+    val canSend = (hasInput || pendingAttachments.isNotEmpty()) && !isBusy
     var showAttachMenu by remember { mutableStateOf(false) }
 
     Column(
@@ -275,6 +276,7 @@ fun ChatComposerBar(
                     HermesMorphSendStopButton(
                         isStreaming = isStreaming,
                         enabled = canSend,
+                        isBusy = isBusy,
                         onSend = {
                             val prompt = textFieldState.text.toString()
                             if (pendingAttachments.isNotEmpty()) {

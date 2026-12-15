@@ -38,6 +38,7 @@ data class SkillsUiState(
     val selectedMemoryDoc: MemoryDocument? = null,
     val isRefreshing: Boolean = false,
     val isSavingMemory: Boolean = false,
+    val isStartingSkillChat: Boolean = false,
     val busySkillNames: Set<String> = emptySet(),
     val errorBanner: String? = null,
     val noticeBanner: String? = null,
@@ -58,6 +59,7 @@ class SkillsViewModel(
         val selectedMemoryKind: MemoryKind = MemoryKind.MEMORY,
         val isRefreshing: Boolean = false,
         val isSavingMemory: Boolean = false,
+        val isStartingSkillChat: Boolean = false,
         val busySkillNames: Set<String> = emptySet(),
         val errorBanner: String? = null,
         val noticeBanner: String? = null,
@@ -113,6 +115,7 @@ class SkillsViewModel(
             selectedMemoryDoc = selectedDoc,
             isRefreshing = local.isRefreshing,
             isSavingMemory = local.isSavingMemory,
+            isStartingSkillChat = local.isStartingSkillChat,
             busySkillNames = local.busySkillNames,
             errorBanner = local.errorBanner,
             noticeBanner = local.noticeBanner,
@@ -126,11 +129,15 @@ class SkillsViewModel(
     fun refresh() {
         viewModelScope.launch {
             localState.update { it.copy(isRefreshing = true, errorBanner = null) }
-            val client = repository.activeClient.value
-            val skillsRes = client.refreshSkills()
-            val memoryRes = client.refreshMemory()
-            val error = skillsRes.exceptionOrNull()?.message ?: memoryRes.exceptionOrNull()?.message
-            localState.update { it.copy(isRefreshing = false, errorBanner = error) }
+            try {
+                val client = repository.activeClient.value
+                val skillsRes = client.refreshSkills()
+                val memoryRes = client.refreshMemory()
+                val error = skillsRes.exceptionOrNull()?.message ?: memoryRes.exceptionOrNull()?.message
+                localState.update { it.copy(errorBanner = error) }
+            } finally {
+                localState.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
@@ -154,49 +161,86 @@ class SkillsViewModel(
         localState.update { it.copy(selectedSkillName = name, errorBanner = null) }
         viewModelScope.launch {
             localState.update { it.copy(loadingSkillName = name) }
-            repository.activeClient.value.loadSkillContent(name)
-                .onSuccess { markdown ->
-                    localState.update {
-                        it.copy(
-                            loadingSkillName = null,
-                            loadedContentByName = it.loadedContentByName + (name to markdown),
-                        )
+            try {
+                repository.activeClient.value.loadSkillContent(name)
+                    .onSuccess { markdown ->
+                        localState.update {
+                            it.copy(loadedContentByName = it.loadedContentByName + (name to markdown))
+                        }
+                    }
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to load SKILL.md")
+                        }
+                    }
+            } finally {
+                localState.update { state ->
+                    if (state.loadingSkillName == name) {
+                        state.copy(loadingSkillName = null)
+                    } else {
+                        state
                     }
                 }
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(
-                            loadingSkillName = null,
-                            errorBanner = cause.message ?: "Failed to load SKILL.md",
-                        )
-                    }
-                }
+            }
         }
     }
 
     fun toggleSkillEnabled(name: String, enabled: Boolean) {
+        if (name in localState.value.busySkillNames) return
         viewModelScope.launch {
             localState.update { it.copy(busySkillNames = it.busySkillNames + name, errorBanner = null) }
-            repository.activeClient.value.toggleSkill(name, enabled)
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to update skill status")
+            try {
+                repository.activeClient.value.toggleSkill(name, enabled)
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to update skill status")
+                        }
                     }
-                }
-            localState.update { it.copy(busySkillNames = it.busySkillNames - name) }
+            } finally {
+                localState.update { it.copy(busySkillNames = it.busySkillNames - name) }
+            }
         }
     }
 
     fun toggleSkillLocked(name: String, locked: Boolean) {
+        if (name in localState.value.busySkillNames) return
         viewModelScope.launch {
             localState.update { it.copy(busySkillNames = it.busySkillNames + name, errorBanner = null) }
-            repository.activeClient.value.lockSkill(name, locked)
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to update skill lock")
+            try {
+                repository.activeClient.value.lockSkill(name, locked)
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to update skill lock")
+                        }
                     }
+            } finally {
+                localState.update { it.copy(busySkillNames = it.busySkillNames - name) }
+            }
+        }
+    }
+
+    fun askAboutSkillInChat(prompt: String, onOpenChat: (String) -> Unit) {
+        if (localState.value.isStartingSkillChat) return
+        viewModelScope.launch {
+            localState.update { it.copy(isStartingSkillChat = true, errorBanner = null) }
+            try {
+                val client = repository.activeClient.value
+                val created = client.createSession(title = "Skill Guidance").getOrElse { cause ->
+                    localState.update {
+                        it.copy(errorBanner = cause.message ?: "Failed to create skill session")
+                    }
+                    return@launch
                 }
-            localState.update { it.copy(busySkillNames = it.busySkillNames - name) }
+                client.sendPrompt(created.sessionId, prompt).onFailure { cause ->
+                    localState.update {
+                        it.copy(errorBanner = cause.message ?: "Failed to send skill prompt")
+                    }
+                    return@launch
+                }
+                onOpenChat(created.sessionId)
+            } finally {
+                localState.update { it.copy(isStartingSkillChat = false) }
+            }
         }
     }
 
@@ -205,20 +249,22 @@ class SkillsViewModel(
     }
 
     fun saveMemoryDocument(kind: MemoryKind, content: String, savedMessage: String) {
+        if (localState.value.isSavingMemory) return
         viewModelScope.launch {
             localState.update { it.copy(isSavingMemory = true, errorBanner = null) }
-            repository.activeClient.value.updateMemoryDocument(kind, content)
-                .onSuccess {
-                    localState.update { it.copy(isSavingMemory = false, noticeBanner = savedMessage) }
-                }
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(
-                            isSavingMemory = false,
-                            errorBanner = cause.message ?: "Failed to save memory document",
-                        )
+            try {
+                repository.activeClient.value.updateMemoryDocument(kind, content)
+                    .onSuccess {
+                        localState.update { it.copy(noticeBanner = savedMessage) }
                     }
-                }
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to save memory document")
+                        }
+                    }
+            } finally {
+                localState.update { it.copy(isSavingMemory = false) }
+            }
         }
     }
 

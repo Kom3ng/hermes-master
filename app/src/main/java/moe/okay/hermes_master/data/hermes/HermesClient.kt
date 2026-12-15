@@ -45,6 +45,8 @@ interface HermesClient {
     val terminalProcesses: StateFlow<List<TerminalProcessEntry>>
     val slashCommands: StateFlow<List<SlashCommandItem>>
     val notificationEvents: SharedFlow<HermesNotificationEvent>
+    val isBootstrapping: StateFlow<Boolean>
+    val loadingSessionId: StateFlow<String?>
 
     suspend fun connect(node: GatewayNodeConfig, profile: String)
     suspend fun disconnect()

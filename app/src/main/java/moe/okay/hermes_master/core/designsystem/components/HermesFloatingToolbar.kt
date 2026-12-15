@@ -52,6 +52,7 @@ fun HermesMorphSendStopButton(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    isBusy: Boolean = false,
 ) {
     val morphProgress by animateFloatAsState(
         targetValue = if (isStreaming) 1f else 0f,
@@ -79,19 +80,39 @@ fun HermesMorphSendStopButton(
         if (isStreaming) R.string.action_stop else R.string.action_send,
     )
 
-    FilledIconButton(
-        onClick = { if (isStreaming) onStop() else onSend() },
-        enabled = enabled || isStreaming,
-        shape = shape,
-        colors = IconButtonDefaults.filledIconButtonColors(
+    val buttonColors = if (isBusy) {
+        IconButtonDefaults.filledIconButtonColors(
             containerColor = containerColor,
             contentColor = contentColor,
-        ),
+            disabledContainerColor = containerColor.copy(alpha = 0.72f),
+            disabledContentColor = contentColor,
+        )
+    } else {
+        IconButtonDefaults.filledIconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        )
+    }
+
+    FilledIconButton(
+        onClick = { if (isStreaming) onStop() else onSend() },
+        enabled = !isBusy && (enabled || isStreaming),
+        shape = shape,
+        colors = buttonColors,
         modifier = modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
     ) {
-        Icon(
-            imageVector = if (isStreaming) HermesIcons.Stop else HermesIcons.Send,
-            contentDescription = actionDescription,
-        )
+        if (isBusy) {
+            HermesCompactSpinner(
+                size = 20.dp,
+                color = contentColor,
+                strokeWidth = 2.2.dp,
+                contentDescription = actionDescription,
+            )
+        } else {
+            Icon(
+                imageVector = if (isStreaming) HermesIcons.Stop else HermesIcons.Send,
+                contentDescription = actionDescription,
+            )
+        }
     }
 }

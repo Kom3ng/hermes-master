@@ -82,13 +82,16 @@ class McpViewModel(
     fun refresh() {
         viewModelScope.launch {
             localState.update { it.copy(isRefreshing = true, errorBanner = null) }
-            repository.activeClient.value.refreshMcpServers()
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to refresh MCP servers")
+            try {
+                repository.activeClient.value.refreshMcpServers()
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to refresh MCP servers")
+                        }
                     }
-                }
-            localState.update { it.copy(isRefreshing = false) }
+            } finally {
+                localState.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
@@ -101,54 +104,69 @@ class McpViewModel(
     }
 
     fun toggleServerEnabled(name: String, enabled: Boolean) {
+        val key = "srv:$name"
+        if (key in localState.value.busyKeys) return
         viewModelScope.launch {
-            val key = "srv:$name"
             localState.update { it.copy(busyKeys = it.busyKeys + key, errorBanner = null) }
-            repository.activeClient.value.setMcpServerEnabled(name, enabled)
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to toggle MCP server")
+            try {
+                repository.activeClient.value.setMcpServerEnabled(name, enabled)
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to toggle MCP server")
+                        }
                     }
-                }
-            localState.update { it.copy(busyKeys = it.busyKeys - key) }
+            } finally {
+                localState.update { it.copy(busyKeys = it.busyKeys - key) }
+            }
         }
     }
 
     fun toggleToolEnabled(serverName: String, toolName: String, enabled: Boolean) {
+        val key = "tool:$serverName:$toolName"
+        if (key in localState.value.busyKeys) return
         viewModelScope.launch {
-            val key = "tool:$serverName:$toolName"
             localState.update { it.copy(busyKeys = it.busyKeys + key, errorBanner = null) }
-            repository.activeClient.value.setMcpToolEnabled(serverName, toolName, enabled)
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to update tool filter")
+            try {
+                repository.activeClient.value.setMcpToolEnabled(serverName, toolName, enabled)
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to update tool filter")
+                        }
                     }
-                }
-            localState.update { it.copy(busyKeys = it.busyKeys - key) }
+            } finally {
+                localState.update { it.copy(busyKeys = it.busyKeys - key) }
+            }
         }
     }
 
     fun testServer(name: String) {
+        if (localState.value.testingServerName == name) return
         viewModelScope.launch {
             localState.update { it.copy(testingServerName = name, errorBanner = null) }
-            repository.activeClient.value.testMcpServer(name)
-                .onSuccess { message ->
-                    localState.update {
-                        it.copy(
-                            testingServerName = null,
-                            lastProbeMessageByServer = it.lastProbeMessageByServer + (name to message),
-                            noticeBanner = message,
-                        )
+            try {
+                repository.activeClient.value.testMcpServer(name)
+                    .onSuccess { message ->
+                        localState.update {
+                            it.copy(
+                                lastProbeMessageByServer = it.lastProbeMessageByServer + (name to message),
+                                noticeBanner = message,
+                            )
+                        }
+                    }
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "MCP server probe failed")
+                        }
+                    }
+            } finally {
+                localState.update { state ->
+                    if (state.testingServerName == name) {
+                        state.copy(testingServerName = null)
+                    } else {
+                        state
                     }
                 }
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(
-                            testingServerName = null,
-                            errorBanner = cause.message ?: "MCP server probe failed",
-                        )
-                    }
-                }
+            }
         }
     }
 

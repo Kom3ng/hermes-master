@@ -35,6 +35,9 @@ data class TerminalUiState(
     val simulatedRpcFallback: Boolean = false,
     val commandHistory: List<String> = emptyList(),
     val isConnecting: Boolean = false,
+    val isSendingCommand: Boolean = false,
+    val isRefreshingProcesses: Boolean = false,
+    val killingProcessIds: Set<String> = emptySet(),
     val errorBanner: String? = null,
     val noticeBanner: String? = null,
 )
@@ -50,6 +53,9 @@ class TerminalViewModel(
         val commandHistory: List<String> = emptyList(),
         val historyCursor: Int? = null,
         val isConnecting: Boolean = false,
+        val isSendingCommand: Boolean = false,
+        val isRefreshingProcesses: Boolean = false,
+        val killingProcessIds: Set<String> = emptySet(),
         val errorBanner: String? = null,
         val noticeBanner: String? = null,
     )
@@ -92,6 +98,9 @@ class TerminalViewModel(
                 (isMock && snapshot.mode == TerminalTransportMode.RPC_FALLBACK),
             commandHistory = local.commandHistory,
             isConnecting = local.isConnecting,
+            isSendingCommand = local.isSendingCommand,
+            isRefreshingProcesses = local.isRefreshingProcesses,
+            killingProcessIds = local.killingProcessIds,
             errorBanner = local.errorBanner,
             noticeBanner = local.noticeBanner,
         )
@@ -104,11 +113,15 @@ class TerminalViewModel(
     fun ensureOpened() {
         viewModelScope.launch {
             localState.update { it.copy(isConnecting = true, errorBanner = null) }
-            val client = repository.activeClient.value
-            val openResult = client.openTerminal(cols = 96, rows = 28)
-            val procsResult = client.refreshProcesses()
-            val error = openResult.exceptionOrNull()?.message ?: procsResult.exceptionOrNull()?.message
-            localState.update { it.copy(isConnecting = false, errorBanner = error) }
+            try {
+                val client = repository.activeClient.value
+                val openResult = client.openTerminal(cols = 96, rows = 28)
+                val procsResult = client.refreshProcesses()
+                val error = openResult.exceptionOrNull()?.message ?: procsResult.exceptionOrNull()?.message
+                localState.update { it.copy(errorBanner = error) }
+            } finally {
+                localState.update { it.copy(isConnecting = false) }
+            }
         }
     }
 
@@ -124,10 +137,15 @@ class TerminalViewModel(
                     )
                 }
             }
-            repository.activeClient.value.sendTerminalInput("$trimmed\n")
-                .onFailure { cause ->
-                    localState.update { it.copy(errorBanner = cause.message ?: "Failed to send command") }
-                }
+            localState.update { it.copy(isSendingCommand = true) }
+            try {
+                repository.activeClient.value.sendTerminalInput("$trimmed\n")
+                    .onFailure { cause ->
+                        localState.update { it.copy(errorBanner = cause.message ?: "Failed to send command") }
+                    }
+            } finally {
+                localState.update { it.copy(isSendingCommand = false) }
+            }
         }
     }
 
@@ -190,20 +208,31 @@ class TerminalViewModel(
 
     fun refreshProcesses() {
         viewModelScope.launch {
-            repository.activeClient.value.refreshProcesses()
-                .onFailure { cause ->
-                    localState.update { it.copy(errorBanner = cause.message ?: "Failed to refresh processes") }
-                }
+            localState.update { it.copy(isRefreshingProcesses = true, errorBanner = null) }
+            try {
+                repository.activeClient.value.refreshProcesses()
+                    .onFailure { cause ->
+                        localState.update { it.copy(errorBanner = cause.message ?: "Failed to refresh processes") }
+                    }
+            } finally {
+                localState.update { it.copy(isRefreshingProcesses = false) }
+            }
         }
     }
 
     fun killProcess(processId: String) {
+        if (processId in localState.value.killingProcessIds) return
         viewModelScope.launch {
-            repository.activeClient.value.killProcess(processId)
-                .onSuccess { refreshProcesses() }
-                .onFailure { cause ->
-                    localState.update { it.copy(errorBanner = cause.message ?: "Failed to kill process") }
-                }
+            localState.update { it.copy(killingProcessIds = it.killingProcessIds + processId, errorBanner = null) }
+            try {
+                repository.activeClient.value.killProcess(processId)
+                    .onSuccess { refreshProcesses() }
+                    .onFailure { cause ->
+                        localState.update { it.copy(errorBanner = cause.message ?: "Failed to kill process") }
+                    }
+            } finally {
+                localState.update { it.copy(killingProcessIds = it.killingProcessIds - processId) }
+            }
         }
     }
 

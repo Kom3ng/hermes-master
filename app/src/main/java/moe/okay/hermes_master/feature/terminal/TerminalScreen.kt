@@ -68,7 +68,10 @@ import androidx.window.core.layout.WindowSizeClass
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
+import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
+import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.text.AnsiTextParser
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
@@ -178,11 +181,21 @@ fun TerminalScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onReopen) {
-                        Icon(
-                            imageVector = HermesIcons.Reconnecting,
-                            contentDescription = stringResource(R.string.terminal_reconnect),
-                        )
+                    IconButton(
+                        onClick = onReopen,
+                        enabled = !uiState.isConnecting,
+                    ) {
+                        if (uiState.isConnecting) {
+                            HermesCompactSpinner(
+                                size = 18.dp,
+                                contentDescription = stringResource(R.string.terminal_reconnect),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HermesIcons.Reconnecting,
+                                contentDescription = stringResource(R.string.terminal_reconnect),
+                            )
+                        }
                     }
                 },
             )
@@ -201,6 +214,13 @@ fun TerminalScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (uiState.isConnecting || uiState.isSendingCommand) {
+                    HermesWavyProgress(
+                        linear = true,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
                 val modeRes = when (uiState.mode) {
                     TerminalTransportMode.HOST_PTY -> R.string.terminal_mode_pty
                     TerminalTransportMode.RPC_FALLBACK -> R.string.terminal_mode_rpc
@@ -289,15 +309,37 @@ fun TerminalScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = renderedTerminalOutput,
-                            style = HermesTheme.codeTypography.terminal,
+                    if (uiState.isConnecting && uiState.visibleOutput.isBlank()) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(terminalScrollState)
-                                .padding(14.dp),
-                        )
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            HermesLoadingMorph(
+                                contentDescription = stringResource(R.string.loading_morph_a11y),
+                                size = 44.dp,
+                                indicatorColor = extendedColors.onCodeSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.terminal_connecting),
+                                style = HermesTheme.codeTypography.telemetry,
+                                color = extendedColors.onCodeSurface.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    } else {
+                        SelectionContainer {
+                            Text(
+                                text = renderedTerminalOutput,
+                                style = HermesTheme.codeTypography.terminal,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(terminalScrollState)
+                                    .padding(14.dp),
+                            )
+                        }
                     }
                 }
 
@@ -457,11 +499,18 @@ fun TerminalScreen(
                             commandState.clearText()
                             onSubmitCommand(cmd)
                         },
+                        enabled = !uiState.isConnecting && !uiState.isSendingCommand,
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         modifier = Modifier
                             .padding(top = 8.dp)
                             .defaultMinSize(minHeight = 56.dp),
                     ) {
+                        if (uiState.isSendingCommand) {
+                            HermesCompactSpinner(
+                                size = 16.dp,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.terminal_execute),
                             maxLines = 1,
@@ -481,6 +530,8 @@ fun TerminalScreen(
                 ) {
                     TrackedProcessesPanel(
                         processes = uiState.processes,
+                        isRefreshing = uiState.isRefreshingProcesses,
+                        killingProcessIds = uiState.killingProcessIds,
                         onRefresh = onRefreshProcesses,
                         onKillProcess = onKillProcess,
                     )
@@ -497,6 +548,8 @@ fun TerminalScreen(
         ) {
             TrackedProcessesPanel(
                 processes = uiState.processes,
+                isRefreshing = uiState.isRefreshingProcesses,
+                killingProcessIds = uiState.killingProcessIds,
                 onRefresh = onRefreshProcesses,
                 onKillProcess = onKillProcess,
                 modifier = Modifier.fillMaxWidth(),
@@ -508,6 +561,8 @@ fun TerminalScreen(
 @Composable
 private fun TrackedProcessesPanel(
     processes: List<TerminalProcessEntry>,
+    isRefreshing: Boolean,
+    killingProcessIds: Set<String>,
     onRefresh: () -> Unit,
     onKillProcess: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -516,6 +571,12 @@ private fun TrackedProcessesPanel(
         modifier = modifier.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (isRefreshing) {
+            HermesWavyProgress(
+                linear = true,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -526,11 +587,21 @@ private fun TrackedProcessesPanel(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() },
             )
-            IconButton(onClick = onRefresh) {
-                Icon(
-                    imageVector = HermesIcons.Reconnecting,
-                    contentDescription = stringResource(R.string.common_refresh),
-                )
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isRefreshing,
+            ) {
+                if (isRefreshing) {
+                    HermesCompactSpinner(
+                        size = 18.dp,
+                        contentDescription = stringResource(R.string.common_refresh),
+                    )
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.Reconnecting,
+                        contentDescription = stringResource(R.string.common_refresh),
+                    )
+                }
             }
         }
 
@@ -579,10 +650,18 @@ private fun TrackedProcessesPanel(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (proc.running) {
+                                    val isKilling = proc.processId in killingProcessIds
                                     OutlinedButton(
                                         onClick = { onKillProcess(proc.processId) },
+                                        enabled = !isKilling,
                                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                     ) {
+                                        if (isKilling) {
+                                            HermesCompactSpinner(
+                                                size = 16.dp,
+                                                modifier = Modifier.padding(end = 6.dp),
+                                            )
+                                        }
                                         Text(
                                             text = stringResource(R.string.terminal_process_kill),
                                             maxLines = 1,

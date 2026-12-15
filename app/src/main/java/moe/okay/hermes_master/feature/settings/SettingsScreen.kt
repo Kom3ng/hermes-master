@@ -88,7 +88,9 @@ import kotlinx.coroutines.launch
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesStatusBadge
+import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.designsystem.theme.HermesThemeMode
@@ -210,6 +212,7 @@ fun SettingsScreen(
     var pendingDeleteNode by remember { mutableStateOf<GatewayNodeConfig?>(null) }
     var notificationPermissionGranted by remember { mutableStateOf(hasNotificationPermission()) }
     var sendTestAfterPermissionGrant by remember { mutableStateOf(false) }
+    var isImportingFont by remember { mutableStateOf(false) }
 
     val testSentNotice = stringResource(R.string.settings_notifications_test_sent)
     val testDeniedNotice = stringResource(R.string.settings_notifications_test_denied)
@@ -241,17 +244,22 @@ fun SettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         coroutineScope.launch {
-            when (val result = CustomFontStorage.importFontFromUri(context, uri)) {
-                is CustomFontImportResult.Success -> {
-                    val notice = resources.getString(
-                        R.string.settings_code_font_applied_notice,
-                        result.displayName,
-                    )
-                    onApplyCustomCodeFont(result.filePath, result.displayName, notice)
+            isImportingFont = true
+            try {
+                when (val result = CustomFontStorage.importFontFromUri(context, uri)) {
+                    is CustomFontImportResult.Success -> {
+                        val notice = resources.getString(
+                            R.string.settings_code_font_applied_notice,
+                            result.displayName,
+                        )
+                        onApplyCustomCodeFont(result.filePath, result.displayName, notice)
+                    }
+                    is CustomFontImportResult.Failure -> {
+                        onReportCustomFontError(formatCustomFontFailure(resources, result.reason))
+                    }
                 }
-                is CustomFontImportResult.Failure -> {
-                    onReportCustomFontError(formatCustomFontFailure(resources, result.reason))
-                }
+            } finally {
+                isImportingFont = false
             }
         }
     }
@@ -312,16 +320,31 @@ fun SettingsScreen(
             )
         },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val hasTopActivity = uiState.isUpdatingApprovalMode ||
+                uiState.isApplyingProfile ||
+                uiState.deletingNodeIds.isNotEmpty() ||
+                uiState.connectionState is ConnectionState.Connecting ||
+                uiState.connectionState is ConnectionState.Handshaking
+            if (hasTopActivity) {
+                HermesWavyProgress(
+                    linear = true,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .widthIn(max = 820.dp)
+                        .padding(horizontal = 16.dp),
+                )
+            }
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 820.dp),
+                    .weight(1f)
+                    .widthIn(max = 820.dp)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -409,6 +432,7 @@ fun SettingsScreen(
                         node = node,
                         isSelected = isSelected,
                         hasStoredSecret = hasSecret,
+                        isDeleting = node.id in uiState.deletingNodeIds,
                         onSelect = { onSelectNode(node.id) },
                         onDiagnose = { onOpenDiagnostics(node.id) },
                         onEdit = { onOpenEditNodeEditor(node) },
@@ -441,11 +465,18 @@ fun SettingsScreen(
                                 onClick = {
                                     onApplyProfile(profileState.text.toString(), appliedMsg)
                                 },
+                                enabled = !uiState.isApplyingProfile,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .padding(top = 8.dp)
                                     .defaultMinSize(minHeight = 56.dp),
                             ) {
+                                if (uiState.isApplyingProfile) {
+                                    HermesCompactSpinner(
+                                        size = 16.dp,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    )
+                                }
                                 Text(
                                     text = stringResource(R.string.settings_profile_apply),
                                     maxLines = 1,
@@ -674,6 +705,7 @@ fun SettingsScreen(
                         customFontPath = prefs.customCodeFontPath,
                         customFontName = prefs.customCodeFontName,
                         codeFontSizeSp = prefs.codeFontSizeSp,
+                        isImportingFont = isImportingFont,
                         onSelectPreset = onCodeFontPresetChange,
                         onImportCustomFont = { fontPickerLauncher.launch(arrayOf("*/*")) },
                         onRemoveCustomFont = {
@@ -769,6 +801,7 @@ fun SettingsScreen(
             GatewayNodeEditorSheet(
                 editingNode = uiState.editingNode,
                 hasExistingSecret = uiState.editingNode?.id in uiState.configuredSecretNodeIds,
+                isSaving = uiState.isSavingNode,
                 errorBanner = uiState.errorBanner,
                 onDismiss = onCloseNodeEditor,
                 onSave = onSaveNode,
@@ -783,6 +816,7 @@ private fun GatewayNodeManagementRow(
     node: GatewayNodeConfig,
     isSelected: Boolean,
     hasStoredSecret: Boolean,
+    isDeleting: Boolean,
     onSelect: () -> Unit,
     onDiagnose: () -> Unit,
     onEdit: () -> Unit,
@@ -912,12 +946,20 @@ private fun GatewayNodeManagementRow(
                     }
                     IconButton(
                         onClick = onDelete,
+                        enabled = !isDeleting,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(
-                            imageVector = HermesIcons.Delete,
-                            contentDescription = stringResource(R.string.common_delete),
-                        )
+                        if (isDeleting) {
+                            HermesCompactSpinner(
+                                size = 18.dp,
+                                contentDescription = stringResource(R.string.common_delete),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HermesIcons.Delete,
+                                contentDescription = stringResource(R.string.common_delete),
+                            )
+                        }
                     }
                 }
             }
@@ -930,6 +972,7 @@ private fun GatewayNodeManagementRow(
 private fun GatewayNodeEditorSheet(
     editingNode: GatewayNodeConfig?,
     hasExistingSecret: Boolean,
+    isSaving: Boolean,
     errorBanner: String?,
     onDismiss: () -> Unit,
     onSave: (
@@ -1179,10 +1222,17 @@ private fun GatewayNodeEditorSheet(
                         invalidMessage,
                     )
                 },
+                enabled = !isSaving,
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp),
             ) {
+                if (isSaving) {
+                    HermesCompactSpinner(
+                        size = 16.dp,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
                 Text(stringResource(R.string.common_save))
             }
         }
@@ -1197,6 +1247,7 @@ private fun CodeTypographySettingsSection(
     customFontPath: String?,
     customFontName: String?,
     codeFontSizeSp: Int,
+    isImportingFont: Boolean,
     onSelectPreset: (CodeFontPreset) -> Unit,
     onImportCustomFont: () -> Unit,
     onRemoveCustomFont: () -> Unit,
@@ -1311,13 +1362,18 @@ private fun CodeTypographySettingsSection(
         ) {
             OutlinedButton(
                 onClick = onImportCustomFont,
+                enabled = !isImportingFont,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.UploadFont,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isImportingFont) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.UploadFont,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(R.string.settings_code_font_import),
                     maxLines = 1,

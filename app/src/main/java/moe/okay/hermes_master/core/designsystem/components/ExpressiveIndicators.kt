@@ -10,6 +10,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -180,5 +181,37 @@ fun HermesWavyProgress(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun HermesCompactSpinner(
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+    color: Color = LocalContentColor.current,
+    strokeWidth: Dp = 2.dp,
+    contentDescription: String? = null,
+) {
+    val reducedMotion = HermesTheme.reducedMotion
+    val semanticsModifier = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+    if (reducedMotion) {
+        CircularProgressIndicator(
+            progress = { 0.72f },
+            modifier = semanticsModifier.size(size),
+            color = color,
+            trackColor = color.copy(alpha = 0.22f),
+            strokeWidth = strokeWidth,
+        )
+    } else {
+        CircularProgressIndicator(
+            modifier = semanticsModifier.size(size),
+            color = color,
+            trackColor = color.copy(alpha = 0.22f),
+            strokeWidth = strokeWidth,
+        )
     }
 }

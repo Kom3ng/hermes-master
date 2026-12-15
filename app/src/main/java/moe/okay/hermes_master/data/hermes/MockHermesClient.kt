@@ -126,6 +126,12 @@ class MockHermesClient(
     private val _notificationEvents = MutableSharedFlow<HermesNotificationEvent>(extraBufferCapacity = 32)
     override val notificationEvents: SharedFlow<HermesNotificationEvent> = _notificationEvents.asSharedFlow()
 
+    private val _isBootstrapping = MutableStateFlow(false)
+    override val isBootstrapping: StateFlow<Boolean> = _isBootstrapping.asStateFlow()
+
+    private val _loadingSessionId = MutableStateFlow<String?>(null)
+    override val loadingSessionId: StateFlow<String?> = _loadingSessionId.asStateFlow()
+
     private val activeTurnJobs = ConcurrentHashMap<String, Job>()
     private val pendingVerdicts = ConcurrentHashMap<String, CompletableDeferred<ApprovalChoice>>()
     private var simulatedPtyUnavailable = false
@@ -166,10 +172,17 @@ class MockHermesClient(
     }
 
     override suspend fun openSession(sessionId: String): Result<SessionSummary> {
-        val found = _sessions.value.firstOrNull { it.sessionId == sessionId }
-            ?: return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
-        _activeSessionId.value = sessionId
-        return Result.success(found)
+        _loadingSessionId.value = sessionId
+        return try {
+            val found = _sessions.value.firstOrNull { it.sessionId == sessionId }
+                ?: return Result.failure(IllegalArgumentException("Unknown session $sessionId"))
+            _activeSessionId.value = sessionId
+            Result.success(found)
+        } finally {
+            if (_loadingSessionId.value == sessionId) {
+                _loadingSessionId.value = null
+            }
+        }
     }
 
     override suspend fun setSessionPinned(sessionId: String, pinned: Boolean): Result<SessionSummary> {

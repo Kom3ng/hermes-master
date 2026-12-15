@@ -3,6 +3,7 @@ package moe.okay.hermes_master.feature.skills
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -123,6 +124,18 @@ class SkillsViewModelTest {
                         it.selectedMemoryDoc?.content?.contains("Strict production verification.") == true
                 }
                 assertEquals("Saved SOUL.md", saved.noticeBanner)
+
+                // Ask about skill in Chat creates session, opens it, and clears loading flag
+                val openedSessionDeferred = CompletableDeferred<String>()
+                viewModel.askAboutSkillInChat(
+                    prompt = "Explain postgres-read-audit",
+                    onOpenChat = { sid -> openedSessionDeferred.complete(sid) },
+                )
+                val openedSessionId = openedSessionDeferred.await()
+                val afterAsk = viewModel.uiState.first { !it.isStartingSkillChat }
+                assertFalse(afterAsk.isStartingSkillChat)
+                val messages = repository.activeClient.value.messagesBySession.value[openedSessionId].orEmpty()
+                assertTrue(messages.any { it.content.contains("Explain postgres-read-audit") })
             }
         } finally {
             collector.cancelAndJoin()

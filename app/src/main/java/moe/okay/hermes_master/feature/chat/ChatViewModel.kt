@@ -31,6 +31,8 @@ private data class ClientChatSnapshot(
     val pendingApprovals: List<PendingApproval>,
     val approvalMode: ApprovalMode,
     val slashCommands: List<SlashCommandItem>,
+    val isBootstrapping: Boolean = false,
+    val loadingSessionId: String? = null,
 )
 
 private data class LocalChatControls(
@@ -44,6 +46,10 @@ private data class LocalChatControls(
     val isUpdatingApprovalPolicy: Boolean = false,
     val pendingAttachments: List<ComposerAttachment> = emptyList(),
     val isUploadingAttachments: Boolean = false,
+    val openingSessionId: String? = null,
+    val isCreatingSession: Boolean = false,
+    val isSendingPrompt: Boolean = false,
+    val isSwitchingNode: Boolean = false,
 )
 
 class ChatViewModel(
@@ -72,10 +78,14 @@ class ChatViewModel(
         },
         repository.observeFromActiveClient { it.approvalMode },
         repository.observeFromActiveClient { it.slashCommands },
-    ) { snapshot, approvalMode, slashCommands ->
+        repository.observeFromActiveClient { it.isBootstrapping },
+        repository.observeFromActiveClient { it.loadingSessionId },
+    ) { snapshot, approvalMode, slashCommands, isBootstrapping, loadingSessionId ->
         snapshot.copy(
             approvalMode = approvalMode,
             slashCommands = slashCommands,
+            isBootstrapping = isBootstrapping,
+            loadingSessionId = loadingSessionId,
         )
     }
 
@@ -132,6 +142,12 @@ class ChatViewModel(
             errorBanner = local.errorBanner,
             submittingApprovalKeys = local.submittingApprovalKeys,
             mutatingSessionIds = local.mutatingSessionIds,
+            isBootstrapping = snap.isBootstrapping,
+            openingSessionId = local.openingSessionId ?: snap.loadingSessionId,
+            isCreatingSession = local.isCreatingSession,
+            isSendingPrompt = local.isSendingPrompt,
+            isInterrupting = resolvedSessionId != null && resolvedSessionId in local.interruptingSessionIds,
+            isSwitchingNode = local.isSwitchingNode,
             sessionTokenTotals = messages.accumulateTokenUsage(),
         )
     }.stateIn(
@@ -155,36 +171,59 @@ class ChatViewModel(
 
     fun selectNode(nodeId: String) {
         viewModelScope.launch {
-            localControls.update { it.copy(errorBanner = null, showSlashPalette = false) }
-            repository.switchNode(nodeId)
+            localControls.update { it.copy(errorBanner = null, showSlashPalette = false, isSwitchingNode = true) }
+            try {
+                repository.switchNode(nodeId)
+            } finally {
+                localControls.update { it.copy(isSwitchingNode = false) }
+            }
         }
     }
 
     fun setMockMode(enabled: Boolean) {
         viewModelScope.launch {
-            localControls.update { it.copy(errorBanner = null, showSlashPalette = false) }
-            repository.setMockMode(enabled)
+            localControls.update { it.copy(errorBanner = null, showSlashPalette = false, isSwitchingNode = true) }
+            try {
+                repository.setMockMode(enabled)
+            } finally {
+                localControls.update { it.copy(isSwitchingNode = false) }
+            }
         }
     }
 
     fun createSession(title: String? = null) {
+        if (localControls.value.isCreatingSession) return
         viewModelScope.launch {
-            localControls.update { it.copy(errorBanner = null) }
-            repository.activeClient.value.createSession(title)
-                .onFailure { err ->
-                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to create session") }
-                }
+            localControls.update { it.copy(errorBanner = null, isCreatingSession = true) }
+            try {
+                repository.activeClient.value.createSession(title)
+                    .onFailure { err ->
+                        localControls.update { it.copy(errorBanner = err.message ?: "Failed to create session") }
+                    }
+            } finally {
+                localControls.update { it.copy(isCreatingSession = false) }
+            }
         }
     }
 
     fun selectSession(sessionId: String) {
+        if (sessionId == repository.activeClient.value.activeSessionId.value) return
         viewModelScope.launch {
-            if (sessionId == repository.activeClient.value.activeSessionId.value) return@launch
-            localControls.update { it.copy(errorBanner = null) }
-            repository.activeClient.value.openSession(sessionId)
-                .onFailure { err ->
-                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to open session") }
+            localControls.update { it.copy(errorBanner = null, openingSessionId = sessionId) }
+            try {
+                repository.activeClient.value.openSession(sessionId)
+                    .onFailure { err ->
+                        localControls.update { it.copy(errorBanner = err.message ?: "Failed to open session") }
+                    }
+            } finally {
+                localControls.update { state ->
+                    if (state.openingSessionId == sessionId) {
+                        state.copy(openingSessionId = null)
+                    } else {
+                        state
+                    }
                 }
+            }
         }
     }
 
@@ -321,40 +360,43 @@ class ChatViewModel(
             it.copy(
                 showSlashPalette = false,
                 errorBanner = null,
+                isSendingPrompt = true,
                 isUploadingAttachments = payloads.isNotEmpty(),
             )
         }
         viewModelScope.launch {
-            val client = repository.activeClient.value
-            val sessionId = uiState.value.activeSessionId
-                ?: client.createSession().getOrElse { err ->
-                    localControls.update {
-                        it.copy(
-                            isUploadingAttachments = false,
-                            errorBanner = err.message ?: "Unable to start session",
-                        )
-                    }
-                    return@launch
-                }.sessionId
+            try {
+                val client = repository.activeClient.value
+                val sessionId = uiState.value.activeSessionId
+                    ?: client.createSession().getOrElse { err ->
+                        localControls.update {
+                            it.copy(
+                                errorBanner = err.message ?: "Unable to start session",
+                            )
+                        }
+                        return@launch
+                    }.sessionId
 
-            client.sendPrompt(sessionId, trimmed, payloads)
-                .onSuccess {
-                    localControls.update {
-                        it.copy(
-                            pendingAttachments = emptyList(),
-                            isUploadingAttachments = false,
-                        )
+                client.sendPrompt(sessionId, trimmed, payloads)
+                    .onSuccess {
+                        localControls.update {
+                            it.copy(pendingAttachments = emptyList())
+                        }
+                        onSentSuccess()
                     }
-                    onSentSuccess()
-                }
-                .onFailure { err ->
-                    localControls.update {
-                        it.copy(
-                            isUploadingAttachments = false,
-                            errorBanner = err.message ?: "Failed to send prompt",
-                        )
+                    .onFailure { err ->
+                        localControls.update {
+                            it.copy(errorBanner = err.message ?: "Failed to send prompt")
+                        }
                     }
+            } finally {
+                localControls.update {
+                    it.copy(
+                        isSendingPrompt = false,
+                        isUploadingAttachments = false,
+                    )
                 }
+            }
         }
     }
 
@@ -366,37 +408,47 @@ class ChatViewModel(
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return
 
-        localControls.update { it.copy(showSlashPalette = false, errorBanner = null) }
+        localControls.update {
+            it.copy(
+                showSlashPalette = false,
+                errorBanner = null,
+                isSendingPrompt = true,
+            )
+        }
         viewModelScope.launch {
-            val client = repository.activeClient.value
-            val sessionId = uiState.value.activeSessionId
-                ?: client.createSession().getOrElse { err ->
-                    localControls.update { it.copy(errorBanner = err.message ?: "Unable to start session") }
-                    return@launch
-                }.sessionId
+            try {
+                val client = repository.activeClient.value
+                val sessionId = uiState.value.activeSessionId
+                    ?: client.createSession().getOrElse { err ->
+                        localControls.update { it.copy(errorBanner = err.message ?: "Unable to start session") }
+                        return@launch
+                    }.sessionId
 
-            if (SlashCommandHelper.isSlashCommandSubmission(trimmed) &&
-                SlashCommandHelper.shouldDispatchAsRpcSlash(trimmed)
-            ) {
-                client.dispatchSlashCommand(trimmed, sessionId)
-                    .onSuccess { result ->
-                        val summary = result.output
-                            ?: result.message
-                            ?: result.notice
-                            ?: result.display
-                            ?: "Executed $trimmed"
-                        localControls.update { it.copy(slashOutputNotice = summary) }
-                    }
-                    .onFailure { err ->
-                        localControls.update {
-                            it.copy(errorBanner = err.message ?: "Slash command failed")
+                if (SlashCommandHelper.isSlashCommandSubmission(trimmed) &&
+                    SlashCommandHelper.shouldDispatchAsRpcSlash(trimmed)
+                ) {
+                    client.dispatchSlashCommand(trimmed, sessionId)
+                        .onSuccess { result ->
+                            val summary = result.output
+                                ?: result.message
+                                ?: result.notice
+                                ?: result.display
+                                ?: "Executed $trimmed"
+                            localControls.update { it.copy(slashOutputNotice = summary) }
                         }
-                    }
-            } else {
-                client.sendPrompt(sessionId, trimmed)
-                    .onFailure { err ->
-                        localControls.update { it.copy(errorBanner = err.message ?: "Failed to send prompt") }
-                    }
+                        .onFailure { err ->
+                            localControls.update {
+                                it.copy(errorBanner = err.message ?: "Slash command failed")
+                            }
+                        }
+                } else {
+                    client.sendPrompt(sessionId, trimmed)
+                        .onFailure { err ->
+                            localControls.update { it.copy(errorBanner = err.message ?: "Failed to send prompt") }
+                        }
+                }
+            } finally {
+                localControls.update { it.copy(isSendingPrompt = false) }
             }
         }
     }
@@ -425,12 +477,15 @@ class ChatViewModel(
                     interruptingSessionIds = it.interruptingSessionIds + sessionId,
                 )
             }
-            repository.activeClient.value.interruptSession(sessionId)
-                .onFailure { err ->
-                    localControls.update { it.copy(errorBanner = err.message ?: "Failed to interrupt turn") }
+            try {
+                repository.activeClient.value.interruptSession(sessionId)
+                    .onFailure { err ->
+                        localControls.update { it.copy(errorBanner = err.message ?: "Failed to interrupt turn") }
+                    }
+            } finally {
+                localControls.update {
+                    it.copy(interruptingSessionIds = it.interruptingSessionIds - sessionId)
                 }
-            localControls.update {
-                it.copy(interruptingSessionIds = it.interruptingSessionIds - sessionId)
             }
         }
     }

@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.BuildConfig
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
 import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
@@ -335,11 +336,19 @@ private fun DiagnosticStepCard(step: DiagnosticStep) {
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (step.status == DiagnosticStepStatus.RUNNING) {
+                        HermesCompactSpinner(
+                            size = 14.dp,
+                            color = contentColor,
+                            strokeWidth = 1.8.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     Text(
                         text = stringResource(statusLabelRes),
                         style = MaterialTheme.typography.labelSmall,

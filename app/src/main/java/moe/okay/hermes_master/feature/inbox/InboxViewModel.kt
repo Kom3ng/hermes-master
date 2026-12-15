@@ -33,6 +33,7 @@ data class InboxUiState(
     val selectedItem: InboxItem? = null,
     val isRefreshing: Boolean = false,
     val promotingSessionId: String? = null,
+    val markingReadSessionIds: Set<String> = emptySet(),
     val busyJobIds: Set<String> = emptySet(),
     val errorBanner: String? = null,
     val noticeBanner: String? = null,
@@ -48,6 +49,7 @@ class InboxViewModel(
         val selectedSessionId: String? = null,
         val isRefreshing: Boolean = false,
         val promotingSessionId: String? = null,
+        val markingReadSessionIds: Set<String> = emptySet(),
         val busyJobIds: Set<String> = emptySet(),
         val errorBanner: String? = null,
         val noticeBanner: String? = null,
@@ -85,6 +87,7 @@ class InboxViewModel(
             selectedItem = selected,
             isRefreshing = local.isRefreshing,
             promotingSessionId = local.promotingSessionId,
+            markingReadSessionIds = local.markingReadSessionIds,
             busyJobIds = local.busyJobIds,
             errorBanner = local.errorBanner,
             noticeBanner = local.noticeBanner,
@@ -98,11 +101,15 @@ class InboxViewModel(
     fun refresh() {
         viewModelScope.launch {
             localState.update { it.copy(isRefreshing = true, errorBanner = null) }
-            val client = repository.activeClient.value
-            val inboxResult = client.refreshInbox()
-            val cronResult = client.refreshCronJobs()
-            val error = inboxResult.exceptionOrNull()?.message ?: cronResult.exceptionOrNull()?.message
-            localState.update { it.copy(isRefreshing = false, errorBanner = error) }
+            try {
+                val client = repository.activeClient.value
+                val inboxResult = client.refreshInbox()
+                val cronResult = client.refreshCronJobs()
+                val error = inboxResult.exceptionOrNull()?.message ?: cronResult.exceptionOrNull()?.message
+                localState.update { it.copy(errorBanner = error) }
+            } finally {
+                localState.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
@@ -115,11 +122,21 @@ class InboxViewModel(
     }
 
     fun markRead(sessionId: String, read: Boolean) {
+        if (sessionId in localState.value.markingReadSessionIds) return
         viewModelScope.launch {
-            repository.activeClient.value.markInboxRead(sessionId, read)
-                .onFailure { cause ->
-                    localState.update { it.copy(errorBanner = cause.message ?: "Failed to update inbox state") }
+            localState.update {
+                it.copy(markingReadSessionIds = it.markingReadSessionIds + sessionId, errorBanner = null)
+            }
+            try {
+                repository.activeClient.value.markInboxRead(sessionId, read)
+                    .onFailure { cause ->
+                        localState.update { it.copy(errorBanner = cause.message ?: "Failed to update inbox state") }
+                    }
+            } finally {
+                localState.update {
+                    it.copy(markingReadSessionIds = it.markingReadSessionIds - sessionId)
                 }
+            }
         }
     }
 
@@ -128,6 +145,7 @@ class InboxViewModel(
         followUpPrompt: String? = null,
         onPromoted: (String) -> Unit,
     ) {
+        if (localState.value.promotingSessionId != null) return
         viewModelScope.launch {
             val target = uiState.value.allItems.firstOrNull { it.sessionId == sessionId }
             if (target?.running == true) {
@@ -137,49 +155,57 @@ class InboxViewModel(
                 return@launch
             }
             localState.update { it.copy(promotingSessionId = sessionId, errorBanner = null) }
-            val trimmedPrompt = followUpPrompt?.trim()?.takeIf { it.isNotEmpty() }
-            repository.activeClient.value.promoteInboxToChat(sessionId, trimmedPrompt)
-                .onSuccess { session ->
-                    localState.update { it.copy(promotingSessionId = null) }
-                    onPromoted(session.sessionId)
-                }
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(
-                            promotingSessionId = null,
-                            errorBanner = cause.message ?: "Failed to promote cron session",
-                        )
+            try {
+                val trimmedPrompt = followUpPrompt?.trim()?.takeIf { it.isNotEmpty() }
+                repository.activeClient.value.promoteInboxToChat(sessionId, trimmedPrompt)
+                    .onSuccess { session ->
+                        onPromoted(session.sessionId)
                     }
-                }
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to promote cron session")
+                        }
+                    }
+            } finally {
+                localState.update { it.copy(promotingSessionId = null) }
+            }
         }
     }
 
     fun toggleCronPaused(jobId: String, paused: Boolean) {
+        if (jobId in localState.value.busyJobIds) return
         viewModelScope.launch {
             localState.update { it.copy(busyJobIds = it.busyJobIds + jobId, errorBanner = null) }
-            repository.activeClient.value.setCronPaused(jobId, paused)
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to update scheduled routine")
+            try {
+                repository.activeClient.value.setCronPaused(jobId, paused)
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to update scheduled routine")
+                        }
                     }
-                }
-            localState.update { it.copy(busyJobIds = it.busyJobIds - jobId) }
+            } finally {
+                localState.update { it.copy(busyJobIds = it.busyJobIds - jobId) }
+            }
         }
     }
 
     fun triggerCronJob(jobId: String, triggeredNotice: String) {
+        if (jobId in localState.value.busyJobIds) return
         viewModelScope.launch {
             localState.update { it.copy(busyJobIds = it.busyJobIds + jobId, errorBanner = null) }
-            repository.activeClient.value.triggerCronJob(jobId)
-                .onSuccess {
-                    localState.update { it.copy(noticeBanner = triggeredNotice) }
-                }
-                .onFailure { cause ->
-                    localState.update {
-                        it.copy(errorBanner = cause.message ?: "Failed to trigger scheduled routine")
+            try {
+                repository.activeClient.value.triggerCronJob(jobId)
+                    .onSuccess {
+                        localState.update { it.copy(noticeBanner = triggeredNotice) }
                     }
-                }
-            localState.update { it.copy(busyJobIds = it.busyJobIds - jobId) }
+                    .onFailure { cause ->
+                        localState.update {
+                            it.copy(errorBanner = cause.message ?: "Failed to trigger scheduled routine")
+                        }
+                    }
+            } finally {
+                localState.update { it.copy(busyJobIds = it.busyJobIds - jobId) }
+            }
         }
     }
 

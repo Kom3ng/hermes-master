@@ -71,6 +71,7 @@ import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.flow.distinctUntilChanged
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesEmptyStateView
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
@@ -87,7 +88,7 @@ import moe.okay.hermes_master.hermesViewModelFactory
 @Composable
 fun SkillsRoute(
     container: AppContainer,
-    onAskAboutSkill: (String) -> Unit,
+    onOpenChatSession: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val skillsViewModel: SkillsViewModel = viewModel(
@@ -109,7 +110,9 @@ fun SkillsRoute(
         onSelectSkill = skillsViewModel::selectSkill,
         onToggleSkillEnabled = skillsViewModel::toggleSkillEnabled,
         onToggleSkillLocked = skillsViewModel::toggleSkillLocked,
-        onAskAboutSkill = onAskAboutSkill,
+        onAskAboutSkill = { prompt ->
+            skillsViewModel.askAboutSkillInChat(prompt, onOpenChatSession)
+        },
         onSelectMemoryKind = skillsViewModel::selectMemoryDocument,
         onSaveMemory = skillsViewModel::saveMemoryDocument,
         onDismissBanner = skillsViewModel::dismissBanner,
@@ -194,11 +197,21 @@ fun SkillsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = HermesIcons.Reconnecting,
-                            contentDescription = stringResource(R.string.common_refresh),
-                        )
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !uiState.isRefreshing,
+                    ) {
+                        if (uiState.isRefreshing) {
+                            HermesCompactSpinner(
+                                size = 18.dp,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HermesIcons.Reconnecting,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        }
                     }
                 },
             )
@@ -209,7 +222,7 @@ fun SkillsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (uiState.isRefreshing || uiState.isSavingMemory) {
+            if (uiState.isRefreshing || uiState.isSavingMemory || uiState.isStartingSkillChat) {
                 HermesWavyProgress(
                     linear = true,
                     color = MaterialTheme.colorScheme.primary,
@@ -305,6 +318,7 @@ fun SkillsScreen(
                                 markdownContent = uiState.selectedSkillContent,
                                 loading = uiState.isLoadingSkillContent,
                                 busy = uiState.selectedSkill?.name in uiState.busySkillNames,
+                                isStartingChat = uiState.isStartingSkillChat,
                                 onToggleEnabled = onToggleSkillEnabled,
                                 onToggleLocked = onToggleSkillLocked,
                                 onAskAboutSkill = onAskAboutSkill,
@@ -318,6 +332,7 @@ fun SkillsScreen(
                     overview = uiState.memoryOverview,
                     selectedKind = uiState.selectedMemoryKind,
                     selectedDocument = uiState.selectedMemoryDoc,
+                    isLoading = uiState.isRefreshing && uiState.selectedMemoryDoc == null,
                     isSaving = uiState.isSavingMemory,
                     onSelectKind = onSelectMemoryKind,
                     onSaveDocument = onSaveMemory,
@@ -344,6 +359,7 @@ fun SkillsScreen(
                 markdownContent = uiState.selectedSkillContent,
                 loading = uiState.isLoadingSkillContent,
                 busy = uiState.selectedSkill.name in uiState.busySkillNames,
+                isStartingChat = uiState.isStartingSkillChat,
                 onToggleEnabled = onToggleSkillEnabled,
                 onToggleLocked = onToggleSkillLocked,
                 onAskAboutSkill = { skillName ->
@@ -517,6 +533,9 @@ private fun SkillCatalogCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (busy) {
+                    HermesCompactSpinner(size = 16.dp)
+                }
                 SkillStatusBadge(skill = skill)
             }
 
@@ -609,6 +628,7 @@ private fun SkillDetailPane(
     markdownContent: String,
     loading: Boolean,
     busy: Boolean,
+    isStartingChat: Boolean,
     onToggleEnabled: (String, Boolean) -> Unit,
     onToggleLocked: (String, Boolean) -> Unit,
     onAskAboutSkill: (String) -> Unit,
@@ -656,6 +676,9 @@ private fun SkillDetailPane(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (busy) {
+                HermesCompactSpinner(size = 16.dp)
+            }
             SkillStatusBadge(skill = skill)
         }
 
@@ -666,13 +689,18 @@ private fun SkillDetailPane(
         ) {
             Button(
                 onClick = { onAskAboutSkill(askPrompt) },
+                enabled = !isStartingChat,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.Chat,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isStartingChat) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.Chat,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(R.string.skills_ask_in_chat),
                     maxLines = 1,
@@ -740,11 +768,24 @@ private fun MemoryEditorWorkspace(
     overview: MemoryOverview,
     selectedKind: MemoryKind,
     selectedDocument: MemoryDocument?,
+    isLoading: Boolean,
     isSaving: Boolean,
     onSelectKind: (MemoryKind) -> Unit,
     onSaveDocument: (MemoryKind, String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (isLoading) {
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            HermesLoadingMorph(
+                contentDescription = stringResource(R.string.loading_morph_a11y),
+                contained = true,
+            )
+        }
+        return
+    }
     val activeDoc = selectedDocument
     val editorState = rememberTextFieldState(initialText = activeDoc?.content.orEmpty())
 
@@ -858,11 +899,15 @@ private fun MemoryEditorWorkspace(
                     enabled = !isSaving && isDirty,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Icon(
-                        imageVector = HermesIcons.Save,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (isSaving) {
+                        HermesCompactSpinner(size = 16.dp)
+                    } else {
+                        Icon(
+                            imageVector = HermesIcons.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.skills_memory_save),
                         maxLines = 1,

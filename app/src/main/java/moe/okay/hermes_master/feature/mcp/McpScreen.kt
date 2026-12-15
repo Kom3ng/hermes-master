@@ -77,6 +77,7 @@ import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.flow.distinctUntilChanged
 import moe.okay.hermes_master.AppContainer
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
 import moe.okay.hermes_master.core.designsystem.components.HermesEmptyStateView
 import moe.okay.hermes_master.core.designsystem.components.HermesErrorRecoveryView
 import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
@@ -188,11 +189,21 @@ fun McpScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = HermesIcons.Reconnecting,
-                            contentDescription = stringResource(R.string.common_refresh),
-                        )
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !uiState.isRefreshing,
+                    ) {
+                        if (uiState.isRefreshing) {
+                            HermesCompactSpinner(
+                                size = 18.dp,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HermesIcons.Reconnecting,
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        }
                     }
                 },
             )
@@ -428,6 +439,12 @@ private fun McpServerCard(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
+                        if (isTesting) {
+                            HermesCompactSpinner(
+                                size = 16.dp,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
                         Text(
                             text = stringResource(
                                 if (isTesting) R.string.mcp_testing_probe else R.string.mcp_test_probe,
@@ -435,6 +452,9 @@ private fun McpServerCard(
                             maxLines = 1,
                             softWrap = false,
                         )
+                    }
+                    if (busy) {
+                        HermesCompactSpinner(size = 16.dp)
                     }
                     Switch(
                         checked = server.enabled,
@@ -592,11 +612,15 @@ private fun McpServerDetailPane(
                 enabled = !isTesting && server.enabled,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.Diagnostics,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isTesting) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.Diagnostics,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(if (isTesting) R.string.mcp_testing_probe else R.string.mcp_test_probe),
                     maxLines = 1,
@@ -624,6 +648,9 @@ private fun McpServerDetailPane(
                     maxLines = 1,
                     softWrap = false,
                 )
+                if ("srv:${server.name}" in busyKeys) {
+                    HermesCompactSpinner(size = 16.dp)
+                }
                 Switch(
                     checked = server.enabled,
                     onCheckedChange = null,
@@ -805,6 +832,9 @@ private fun McpServerDetailPane(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                        if (busy) {
+                            HermesCompactSpinner(size = 16.dp)
                         }
                         Switch(
                             checked = tool.enabled,

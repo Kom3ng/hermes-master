@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesCompactSpinner
+import moe.okay.hermes_master.core.designsystem.components.HermesLoadingMorph
 import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
@@ -52,6 +54,9 @@ fun SessionListPane(
     onCreateSession: () -> Unit,
     modifier: Modifier = Modifier,
     mutatingSessionIds: Set<String> = emptySet(),
+    isCreatingSession: Boolean = false,
+    openingSessionId: String? = null,
+    isLoadingSessions: Boolean = false,
     onTogglePinSession: (String) -> Unit = {},
     onDeleteSession: (String) -> Unit = {},
 ) {
@@ -78,13 +83,18 @@ fun SessionListPane(
             )
             FilledTonalButton(
                 onClick = onCreateSession,
+                enabled = !isCreatingSession,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Icon(
-                    imageVector = HermesIcons.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (isCreatingSession) {
+                    HermesCompactSpinner(size = 16.dp)
+                } else {
+                    Icon(
+                        imageVector = HermesIcons.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(
                     text = stringResource(R.string.chat_new_session),
                     maxLines = 1,
@@ -102,6 +112,23 @@ fun SessionListPane(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (isLoadingSessions && sessions.isEmpty()) {
+                item(key = "loading-sessions") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HermesLoadingMorph(
+                            contentDescription = stringResource(R.string.loading_morph_a11y),
+                            size = 44.dp,
+                            contained = true,
+                        )
+                    }
+                }
+            }
+
             if (pinnedSessions.isNotEmpty()) {
                 item(key = "header-pinned") {
                     SessionSectionHeader(title = stringResource(R.string.chat_sessions_pinned_header))
@@ -110,6 +137,7 @@ fun SessionListPane(
                     SessionSummaryCard(
                         session = session,
                         selected = session.sessionId == activeSessionId,
+                        isOpening = session.sessionId == openingSessionId,
                         isMutating = session.sessionId in mutatingSessionIds,
                         onSelect = { onSelectSession(session.sessionId) },
                         onTogglePin = { onTogglePinSession(session.sessionId) },
@@ -131,6 +159,7 @@ fun SessionListPane(
                 SessionSummaryCard(
                     session = session,
                     selected = session.sessionId == activeSessionId,
+                    isOpening = session.sessionId == openingSessionId,
                     isMutating = session.sessionId in mutatingSessionIds,
                     onSelect = { onSelectSession(session.sessionId) },
                     onTogglePin = { onTogglePinSession(session.sessionId) },
@@ -213,6 +242,7 @@ private fun SessionSectionHeader(
 private fun SessionSummaryCard(
     session: SessionSummary,
     selected: Boolean,
+    isOpening: Boolean,
     isMutating: Boolean,
     onSelect: () -> Unit,
     onTogglePin: () -> Unit,
@@ -266,7 +296,7 @@ private fun SessionSummaryCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (session.running) {
+                if (session.running || isOpening) {
                     HermesWavyProgress(
                         linear = false,
                         modifier = Modifier.size(16.dp),

@@ -181,6 +181,9 @@
     <string name="chat_usage_format">输入 %1$d · 输出 %2$d · 推理 %3$d tok</string>
     <string name="chat_connecting_title">正在连接 Hermes 网关</string>
     <string name="chat_connecting_detail">正在执行 WebSocket 握手与会话恢复…</string>
+    <string name="chat_loading_session_title">正在加载会话</string>
+    <string name="chat_loading_session_detail">正在从 Hermes 网关同步会话记录…</string>
+    <string name="chat_waiting_reply">正在等待 Hermes 回复…</string>
     <string name="chat_disconnect_title">网关已断开</string>
     <string name="chat_disconnect_body">当前未连接到所选网关节点。</string>
     <string name="chat_reconnect_action">重新连接</string>
@@ -292,6 +295,7 @@
     <string name="terminal_key_right">方向右</string>
     <string name="terminal_key_clear">清屏</string>
     <string name="terminal_reconnect">重新打开终端</string>
+    <string name="terminal_connecting">正在连接宿主机终端…</string>
 
     <!-- Settings, Multi-Node Tink Vault & Diagnostics -->
     <string name="settings_title">节点与设置</string>

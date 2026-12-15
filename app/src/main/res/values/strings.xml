@@ -181,6 +181,9 @@
     <string name="chat_usage_format">In %1$d · Out %2$d · Reasoning %3$d tok</string>
     <string name="chat_connecting_title">Connecting to Hermes Gateway</string>
     <string name="chat_connecting_detail">Performing WebSocket handshake and session recovery…</string>
+    <string name="chat_loading_session_title">Loading conversation</string>
+    <string name="chat_loading_session_detail">Syncing session history from Hermes Gateway…</string>
+    <string name="chat_waiting_reply">Waiting for Hermes…</string>
     <string name="chat_disconnect_title">Gateway disconnected</string>
     <string name="chat_disconnect_body">No active connection to the selected gateway node.</string>
     <string name="chat_reconnect_action">Reconnect</string>
@@ -292,6 +295,7 @@
     <string name="terminal_key_right">Arrow Right</string>
     <string name="terminal_key_clear">Clear</string>
     <string name="terminal_reconnect">Reopen shell</string>
+    <string name="terminal_connecting">Opening host shell…</string>
 
     <!-- Settings, Multi-Node Tink Vault & Diagnostics -->
     <string name="settings_title">Machines &amp; Settings</string>

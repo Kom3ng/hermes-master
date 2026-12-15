@@ -158,6 +158,14 @@ fun HermesDangerApprovalCard(
                 }
             }
 
+            if (isSubmitting) {
+                HermesWavyProgress(
+                    linear = true,
+                    color = extended.dangerApproval,
+                    trackColor = extended.dangerApproval.copy(alpha = 0.2f),
+                )
+            }
+
             if (showDeny || showOnce) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

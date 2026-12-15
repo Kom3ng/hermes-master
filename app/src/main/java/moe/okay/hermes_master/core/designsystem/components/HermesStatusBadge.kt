@@ -117,11 +117,21 @@ fun HermesStatusBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                imageVector = spec.icon,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
+            if (!HermesTheme.reducedMotion &&
+                (status == HermesConnectionStatus.Connecting || status == HermesConnectionStatus.Reconnecting)
+            ) {
+                HermesCompactSpinner(
+                    size = 14.dp,
+                    color = spec.contentColor,
+                    strokeWidth = 1.8.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             Text(
                 text = spec.label,
                 style = MaterialTheme.typography.labelMedium,
@@ -162,12 +172,22 @@ fun HermesInlineStatusIndicator(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(
-            imageVector = spec.icon,
-            contentDescription = null,
-            tint = spec.foregroundColor,
-            modifier = Modifier.size(13.dp),
-        )
+        if (!HermesTheme.reducedMotion &&
+            (status == HermesConnectionStatus.Connecting || status == HermesConnectionStatus.Reconnecting)
+        ) {
+            HermesCompactSpinner(
+                size = 11.dp,
+                color = spec.foregroundColor,
+                strokeWidth = 1.6.dp,
+            )
+        } else {
+            Icon(
+                imageVector = spec.icon,
+                contentDescription = null,
+                tint = spec.foregroundColor,
+                modifier = Modifier.size(13.dp),
+            )
+        }
         Text(
             text = spec.label,
             style = MaterialTheme.typography.labelSmall,

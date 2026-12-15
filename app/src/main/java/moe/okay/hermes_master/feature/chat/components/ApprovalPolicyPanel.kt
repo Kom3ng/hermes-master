@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import moe.okay.hermes_master.R
+import moe.okay.hermes_master.core.designsystem.components.HermesWavyProgress
 import moe.okay.hermes_master.core.designsystem.icon.HermesIcons
 import moe.okay.hermes_master.core.designsystem.theme.HermesTheme
 import moe.okay.hermes_master.core.model.ApprovalMode
@@ -50,6 +51,13 @@ fun ApprovalPolicyPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (isUpdating) {
+            HermesWavyProgress(
+                linear = true,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
         if (!isConnected) {
             Surface(
                 shape = MaterialTheme.shapes.medium,

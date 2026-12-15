@@ -113,11 +113,15 @@ class TerminalViewModelTest {
                 // Kill tracked background process
                 viewModel.killProcess("proc-9204")
                 val killed = viewModel.uiState.first { state ->
-                    state.processes.first { it.processId == "proc-9204" }.running.not()
+                    state.processes.first { it.processId == "proc-9204" }.running.not() &&
+                        state.killingProcessIds.isEmpty() &&
+                        !state.isRefreshingProcesses
                 }
                 val target = killed.processes.first { it.processId == "proc-9204" }
                 assertFalse(target.running)
                 assertEquals(137, target.exitCode)
+                assertFalse(killed.isConnecting)
+                assertFalse(killed.isSendingCommand)
             }
         } finally {
             collector.cancelAndJoin()

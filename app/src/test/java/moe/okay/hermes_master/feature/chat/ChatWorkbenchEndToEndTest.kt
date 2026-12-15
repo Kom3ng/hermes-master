@@ -706,4 +706,50 @@ class ChatWorkbenchEndToEndTest {
                 server.close()
             }
         }
+
+    @Test
+    fun chatViewModel_loadingStatesSettleCleanly_acrossConnectOpenSendAndInterrupt(): Unit = runBlocking {
+        val collector = testScope.launch { viewModel.uiState.collect {} }
+        try {
+            withTimeout(5_000L) {
+                viewModel.selectNode(HermesUserPreferences.DEFAULT_MOCK_NODE_ID)
+                val ready = viewModel.uiState.first {
+                    it.connectionState is ConnectionState.Ready &&
+                        !it.isSwitchingNode &&
+                        !it.isBootstrapping
+                }
+                assertNull(ready.openingSessionId)
+                assertFalse(ready.isCreatingSession)
+                assertFalse(ready.isSendingPrompt)
+                assertFalse(ready.isAwaitingFirstAssistantToken)
+
+                viewModel.selectSession("mock-session-2")
+                val opened = viewModel.uiState.first {
+                    it.activeSessionId == "mock-session-2" && it.openingSessionId == null
+                }
+                assertFalse(opened.hasTopBarActivity)
+
+                viewModel.createSession("Loading Check")
+                val created = viewModel.uiState.first {
+                    it.activeSession?.title == "Loading Check" && !it.isCreatingSession
+                }
+                assertFalse(created.hasTopBarActivity)
+
+                viewModel.sendOrDispatch("Summarize architecture")
+                val awaitingOrStreaming = viewModel.uiState.first { it.isStreaming }
+                if (awaitingOrStreaming.messages.lastOrNull()?.role == ChatRole.USER) {
+                    assertTrue(awaitingOrStreaming.isAwaitingFirstAssistantToken)
+                }
+                val settled = viewModel.uiState.first { state ->
+                    !state.isStreaming &&
+                        !state.isSendingPrompt &&
+                        state.messages.lastOrNull()?.status == MessageStatus.COMPLETE
+                }
+                assertFalse(settled.isAwaitingFirstAssistantToken)
+                assertFalse(settled.hasTopBarActivity)
+            }
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
 }

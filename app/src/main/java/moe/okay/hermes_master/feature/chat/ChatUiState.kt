@@ -7,6 +7,7 @@ import moe.okay.hermes_master.core.model.ApprovalChoice
 import moe.okay.hermes_master.core.model.ApprovalMode
 import moe.okay.hermes_master.core.model.ApprovalStatus
 import moe.okay.hermes_master.core.model.ChatMessage
+import moe.okay.hermes_master.core.model.ChatRole
 import moe.okay.hermes_master.core.model.ComposerAttachment
 import moe.okay.hermes_master.core.model.ConnectionState
 import moe.okay.hermes_master.core.model.GatewayNodeConfig
@@ -39,6 +40,12 @@ data class ChatUiState(
     val errorBanner: String? = null,
     val submittingApprovalKeys: Set<String> = emptySet(),
     val mutatingSessionIds: Set<String> = emptySet(),
+    val isBootstrapping: Boolean = false,
+    val openingSessionId: String? = null,
+    val isCreatingSession: Boolean = false,
+    val isSendingPrompt: Boolean = false,
+    val isInterrupting: Boolean = false,
+    val isSwitchingNode: Boolean = false,
     val sessionTokenTotals: TokenUsage = TokenUsage(),
 ) {
     val isSessionYolo: Boolean
@@ -46,6 +53,17 @@ data class ChatUiState(
 
     val isEffectiveYolo: Boolean
         get() = approvalMode == ApprovalMode.OFF || isSessionYolo
+
+    val isAwaitingFirstAssistantToken: Boolean
+        get() = isStreaming && messages.lastOrNull()?.role == ChatRole.USER
+
+    val hasTopBarActivity: Boolean
+        get() = openingSessionId != null ||
+            isCreatingSession ||
+            isSendingPrompt ||
+            isUploadingAttachments ||
+            isSwitchingNode ||
+            (isBootstrapping && messages.isNotEmpty())
 }
 
 fun ConnectionState.toBadgeStatus(): HermesConnectionStatus = when (this) {
